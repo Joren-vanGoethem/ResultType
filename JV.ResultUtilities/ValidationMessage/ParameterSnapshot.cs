@@ -13,9 +13,7 @@ namespace JV.ResultUtilities.ValidationMessage
     /// </summary>
     internal readonly struct ParameterSnapshot
     {
-        private const DynamicallyAccessedMemberTypes Properties = DynamicallyAccessedMemberTypes.PublicProperties;
-
-        private ParameterSnapshot(object? value, List<object>? items, [DynamicallyAccessedMembers(Properties)] Type? propertySource)
+        private ParameterSnapshot(object? value, List<object>? items, [DynamicallyAccessedMembers(TrimAnnotations.ParameterProperties)] Type? propertySource)
         {
             Value = value;
             Items = items;
@@ -35,18 +33,18 @@ namespace JV.ResultUtilities.ValidationMessage
         /// The type whose public properties name the values when <see cref="Value"/> is read as a property bag:
         /// the static type for a generic entry point, the runtime type for an <see cref="object"/>-typed one.
         /// </summary>
-        [DynamicallyAccessedMembers(Properties)]
+        [DynamicallyAccessedMembers(TrimAnnotations.ParameterProperties)]
         private Type? PropertySource { get; }
 
         /// <summary>
         /// Snapshots <paramref name="value"/> and reads properties from <typeparamref name="TArgs"/>, whose
         /// annotation makes the trimmer keep them. An anonymous object's static type is its runtime type.
         /// </summary>
-        public static ParameterSnapshot Of<[DynamicallyAccessedMembers(Properties)] TArgs>(TArgs value) =>
+        public static ParameterSnapshot Of<[DynamicallyAccessedMembers(TrimAnnotations.ParameterProperties)] TArgs>(TArgs value) =>
             Of(value, typeof(TArgs));
 
         /// <summary>Snapshots <paramref name="value"/> and reads properties from its runtime type.</summary>
-        [RequiresUnreferencedCode(TrimMessages.ObjectParameters)]
+        [RequiresUnreferencedCode(TrimAnnotations.ObjectParameters)]
         public static ParameterSnapshot OfRuntimeType(object? value) => Of(value, value?.GetType());
 
         /// <summary>
@@ -78,7 +76,32 @@ namespace JV.ResultUtilities.ValidationMessage
             return TypePropertyCache.GetPublicPropertyCount(PropertySource);
         }
 
-        private static ParameterSnapshot Of(object? value, [DynamicallyAccessedMembers(Properties)] Type? propertySource)
+        /// <summary>
+        /// Explains a mismatch caused by reading properties from a static type that is not the runtime type — a
+        /// base class, an interface, or <see cref="object"/> in a generic pass-through — or an empty string when
+        /// the properties came from the runtime type, or the value was not read as a property bag at all.
+        /// </summary>
+        public string StaticTypeHint()
+        {
+            if (!ReadsPropertiesFromAnotherType())
+                return "";
+
+            return $" The parameters were read through the public properties of their static type '{PropertySource!.Name}', " +
+                   $"not of their runtime type '{Value!.GetType().Name}'. Pass a value typed as the concrete type, or call " +
+                   "the object-typed overload, for example ValidationMessage.Create(key, (object?)value).";
+        }
+
+        private bool ReadsPropertiesFromAnotherType()
+        {
+            if (Value is null or object[] or string or IDictionary<string, object> || PropertySource is null)
+                return false;
+
+            // A boxed int? reports int as its runtime type; that is the same type, not a static-type read.
+            var staticType = Nullable.GetUnderlyingType(PropertySource) ?? PropertySource;
+            return staticType != Value.GetType();
+        }
+
+        private static ParameterSnapshot Of(object? value, [DynamicallyAccessedMembers(TrimAnnotations.ParameterProperties)] Type? propertySource)
         {
             if (value is null or object[] or string or IDictionary<string, object>)
                 return new ParameterSnapshot(value, null, propertySource);

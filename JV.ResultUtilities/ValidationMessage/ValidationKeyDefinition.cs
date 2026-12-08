@@ -104,7 +104,7 @@ namespace JV.ResultUtilities.ValidationMessage
         /// True when <paramref name="parameters"/> — positional array, single value, dictionary, anonymous object
         /// or other enumerable — fills every declared parameter with a valid value.
         /// </summary>
-        [RequiresUnreferencedCode(TrimMessages.ObjectParameters)]
+        [RequiresUnreferencedCode(TrimAnnotations.ObjectParameters)]
         public bool ValidateParameters(object? parameters) => ValidateSnapshot(ParameterSnapshot.OfRuntimeType(parameters));
 
         /// <summary>
@@ -112,7 +112,7 @@ namespace JV.ResultUtilities.ValidationMessage
         /// properties are read from <typeparamref name="TArgs"/>, which the trimmer keeps, so the call is safe in
         /// a trimmed or Native AOT app. A value typed as a base class is read through that base class's properties.
         /// </summary>
-        public bool ValidateParameters<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicProperties)] TArgs>(TArgs parameters) =>
+        public bool ValidateParameters<[DynamicallyAccessedMembers(TrimAnnotations.ParameterProperties)] TArgs>(TArgs parameters) =>
             ValidateSnapshot(ParameterSnapshot.Of(parameters));
 
         /// <summary>
@@ -207,14 +207,14 @@ namespace JV.ResultUtilities.ValidationMessage
         /// Resolves <paramref name="parameters"/> like <see cref="ResolveParameterValues(object)"/> and formats each
         /// value with the invariant culture.
         /// </summary>
-        [RequiresUnreferencedCode(TrimMessages.ObjectParameters)]
+        [RequiresUnreferencedCode(TrimAnnotations.ObjectParameters)]
         public string[] FormatParameters(object? parameters) => FormatSnapshot(ParameterSnapshot.OfRuntimeType(parameters));
 
         /// <summary>
         /// <see cref="FormatParameters(object)"/> for a value whose static type is known; safe in a trimmed or
         /// Native AOT app (see <see cref="ValidateParameters{TArgs}"/>).
         /// </summary>
-        public string[] FormatParameters<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicProperties)] TArgs>(TArgs parameters) =>
+        public string[] FormatParameters<[DynamicallyAccessedMembers(TrimAnnotations.ParameterProperties)] TArgs>(TArgs parameters) =>
             FormatSnapshot(ParameterSnapshot.Of(parameters));
 
         private string[] FormatSnapshot(ParameterSnapshot snapshot)
@@ -235,23 +235,33 @@ namespace JV.ResultUtilities.ValidationMessage
         /// <see cref="Parameters"/> entry, in declaration order, with defaults applied. This is the untyped
         /// counterpart of <see cref="FormatParameters(object)"/>; the two always agree on which value fills which slot.
         /// </summary>
-        [RequiresUnreferencedCode(TrimMessages.ObjectParameters)]
+        [RequiresUnreferencedCode(TrimAnnotations.ObjectParameters)]
         public object?[] ResolveParameterValues(object? parameters) => ResolveSnapshot(ParameterSnapshot.OfRuntimeType(parameters));
 
         /// <summary>
         /// <see cref="ResolveParameterValues(object)"/> for a value whose static type is known; safe in a trimmed
         /// or Native AOT app (see <see cref="ValidateParameters{TArgs}"/>).
         /// </summary>
-        public object?[] ResolveParameterValues<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicProperties)] TArgs>(TArgs parameters) =>
+        public object?[] ResolveParameterValues<[DynamicallyAccessedMembers(TrimAnnotations.ParameterProperties)] TArgs>(TArgs parameters) =>
             ResolveSnapshot(ParameterSnapshot.Of(parameters));
 
         private object?[] ResolveSnapshot(ParameterSnapshot snapshot)
         {
             if (!ValidateSnapshot(snapshot))
                 // Named after the public methods' argument, which is what the caller passed.
-                throw new ArgumentException("Parameters do not match the required definition", "parameters");
+                throw new ArgumentException(MismatchMessage(snapshot), "parameters");
 
             return ResolveValidatedSnapshot(snapshot);
+        }
+
+        private static string MismatchMessage(ParameterSnapshot snapshot)
+        {
+            const string mismatch = "Parameters do not match the required definition";
+            var hint = snapshot.StaticTypeHint();
+            if (hint.Length == 0)
+                return mismatch;
+
+            return mismatch + "." + hint;
         }
 
         /// <summary>

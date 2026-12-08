@@ -138,12 +138,68 @@ public class TrimSafeOverloadTests
     }
 
     [Fact]
-    public void GenericOverload_ReadsTheStaticType_ObjectOverloadReadsTheRuntimeType()
+    public void BaseClassVariable_GenericOverloadReadsTheBaseType_AndSaysSo()
     {
         BaseArgs typedAsBase = new DerivedArgs { max = 5, field = "x" };
 
-        Assert.Throws<ArgumentException>(() => ValidationMessage.Create(Limit, typedAsBase));
+        var error = Assert.Throws<ArgumentException>(() => ValidationMessage.Create(Limit, typedAsBase));
+
+        Assert.Equal(
+            "Parameters do not match the required definition. Expected 2 parameters of types: max (Integer), field (String). " +
+            "Received 1 parameters. The parameters were read through the public properties of their static type 'BaseArgs', " +
+            "not of their runtime type 'DerivedArgs'. Pass a value typed as the concrete type, or call the object-typed " +
+            "overload, for example ValidationMessage.Create(key, (object?)value). (Parameter 'parameters')",
+            error.Message);
         Assert.Equal(["5", "x"], ValidationMessage.Create(Limit, (object)typedAsBase).Parameters);
+    }
+
+    [Fact]
+    public void GenericPassThroughWithObject_ReadsNoProperties_AndSaysSo()
+    {
+        object boxed = new { max = 5, field = "x" };
+
+        var error = Assert.Throws<ArgumentException>(() => Wrap(Limit, boxed));
+
+        Assert.Contains("static type 'Object'", error.Message);
+        Assert.Contains("ValidationMessage.Create(key, (object?)value)", error.Message);
+        Assert.Equal(["5", "x"], WrapObject(Limit, boxed).Parameters);
+    }
+
+    [Fact]
+    public void InheritedInterfaceVariable_ReadsOnlyItsOwnProperties_AndSaysSo()
+    {
+        ILimitArgs typedAsInterface = new LimitArgs(5, "x");
+
+        var error = Assert.Throws<ArgumentException>(() => ValidationMessage.Create(Limit, typedAsInterface));
+
+        Assert.Contains("static type 'ILimitArgs'", error.Message);
+        Assert.Contains("runtime type 'LimitArgs'", error.Message);
+        Assert.Equal(["5", "x"], ValidationMessage.Create(Limit, (object)typedAsInterface).Parameters);
+        Assert.Equal(["5", "x"], ValidationMessage.Create(Limit, new LimitArgs(5, "x")).Parameters);
+    }
+
+    [Fact]
+    public void ResolveParameterValues_StaticTypeMismatch_AddsTheHint()
+    {
+        BaseArgs typedAsBase = new DerivedArgs { max = 5, field = "x" };
+
+        var error = Assert.Throws<ArgumentException>(() => Limit.ResolveParameterValues(typedAsBase));
+
+        Assert.StartsWith("Parameters do not match the required definition. The parameters were read through", error.Message);
+    }
+
+    [Fact]
+    public void Mismatch_WhenStaticTypeIsTheRuntimeType_HasNoHint()
+    {
+        int? boxedNullable = 5;
+
+        var anonymous = Assert.Throws<ArgumentException>(() => ValidationMessage.Create(Limit, new { wrong = 1 }));
+        var nullable = Assert.Throws<ArgumentException>(() => ValidationMessage.Create(Limit, boxedNullable));
+        var resolve = Assert.Throws<ArgumentException>(() => Limit.ResolveParameterValues(new { wrong = 1 }));
+
+        Assert.DoesNotContain("static type", anonymous.Message);
+        Assert.DoesNotContain("static type", nullable.Message);
+        Assert.Equal("Parameters do not match the required definition (Parameter 'parameters')", resolve.Message);
     }
 
     [Fact]
@@ -156,6 +212,76 @@ public class TrimSafeOverloadTests
         Assert.Equal([5, "x"], Limit.ResolveParameterValues(args));
         Assert.False(Limit.ValidateParameters(new { max = 5 }));
         Assert.Throws<ArgumentException>(() => Limit.ResolveParameterValues(new { max = 5 }));
+    }
+
+    #endregion
+
+    #region Result<TValue>.Error
+
+    private sealed record User(string Name);
+
+    [Fact]
+    public void TypedError_SingleValueAndAnonymous_BindToGenericOverload()
+    {
+        Assert.Equal(typeof(Guid), GenericArgument(() => Result<User>.Error(Label, Guid.Empty)));
+        Assert.Equal(typeof(string), GenericArgument(() => Result<User>.Error(Label, "x")));
+        Assert.True(IsAnonymous(GenericArgument(() => Result<User>.Error(Limit, new { max = 5, field = "x" }))));
+    }
+
+    [Fact]
+    public void TypedError_ArrayNullAndNoParameters_BindToNonGenericOverloads()
+    {
+        Assert.Equal([typeof(ValidationKeyDefinition), typeof(object[])],
+            ParameterTypes(() => Result<User>.Error(Limit, new object[] { 5, "x" })));
+        Assert.Equal([typeof(ValidationKeyDefinition), typeof(object[])],
+            ParameterTypes(() => Result<User>.Error(Limit, 5, "x")));
+        Assert.Equal([typeof(ValidationKeyDefinition), typeof(object[])],
+            ParameterTypes(() => Result<User>.Error(Limit, null)));
+        Assert.Equal([typeof(ValidationKeyDefinition)], ParameterTypes(() => Result<User>.Error(Limit)));
+    }
+
+    [Fact]
+    public void TypedError_MatchesResultErrorOfT()
+    {
+        var viaTypedClass = Result<User>.Error(Limit, new { max = 5, field = "x" });
+        var viaGenericMethod = Result.Error<User>(Limit, new { max = 5, field = "x" });
+
+        Assert.IsType<Result<User>>(viaTypedClass);
+        Assert.True(viaTypedClass.IsFailure);
+        Assert.Equal(viaGenericMethod.ValidationMessages.Single().Parameters, viaTypedClass.ValidationMessages.Single().Parameters);
+        Assert.Equal(["7"], Result<User>.Error(Count, 7).ValidationMessages.Single().Parameters);
+        Assert.Empty(Result<User>.Error(ValidationKeyDefinition.Create("trim.none")).ValidationMessages.Single().Parameters);
+    }
+
+    #endregion
+
+    #region Subclass constructors
+
+    private static readonly ValidationKeyDefinition Defaulted = ValidationKeyDefinition.Create("trim.defaulted",
+        new ValidationParameter("n", ParameterType.Integer, 3));
+
+    private sealed class CustomMessage : ValidationMessage
+    {
+        public CustomMessage(ValidationKeyDefinition key) : base(key, null) { }
+
+        public CustomMessage(ValidationKeyDefinition key, object?[] parameters) : base(key, parameters) { }
+    }
+
+    [Fact]
+    public void SubclassBaseCallWithNull_BindsThePositionalConstructor_AndUsesDefaults()
+    {
+        var message = new CustomMessage(Defaulted);
+
+        Assert.Equal(["3"], message.Parameters);
+        Assert.Null(message.RawParameters);
+    }
+
+    [Fact]
+    public void SubclassBaseCallWithArray_ResolvesPositionally()
+    {
+        var message = new CustomMessage(Limit, [5, "x"]);
+
+        Assert.Equal(["5", "x"], message.Parameters);
     }
 
     #endregion
@@ -236,7 +362,7 @@ public class TrimSafeOverloadTests
             .Where(m => m.IsGenericMethodDefinition && m.GetGenericArguments()[0].Name == "TArgs")
             .ToList();
 
-        Assert.Equal(6, generic.Count);
+        Assert.Equal(7, generic.Count);
         Assert.All(generic, m =>
         {
             Assert.Null(m.GetCustomAttribute<RequiresUnreferencedCodeAttribute>());
@@ -266,6 +392,10 @@ public class TrimSafeOverloadTests
         _ => ValidationMessage.Create(Limit, new { max = 5, field = "x" }),
     };
 
+    private static ValidationMessage Wrap<T>(ValidationKeyDefinition key, T x) => ValidationMessage.Create(key, x);
+
+    private static ValidationMessage WrapObject(ValidationKeyDefinition key, object? x) => ValidationMessage.Create(key, (object?)x);
+
     private static MethodInfo BoundMethod(Expression<Func<object>> call) => FindCall(call.Body).Method;
 
     private static Type GenericArgument(Expression<Func<object>> call) => BoundMethod(call).GetGenericArguments().Single();
@@ -286,7 +416,7 @@ public class TrimSafeOverloadTests
     {
         const BindingFlags flags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance |
                                    BindingFlags.Static | BindingFlags.DeclaredOnly;
-        Type[] types = [typeof(ValidationMessage), typeof(Result), typeof(ValidationKeyDefinition), typeof(RuleBuilder<,>)];
+        Type[] types = [typeof(ValidationMessage), typeof(Result), typeof(Result<>), typeof(ValidationKeyDefinition), typeof(RuleBuilder<,>)];
         return types.SelectMany(t => t.GetMethods(flags).Cast<MethodBase>().Concat(t.GetConstructors(flags)))
             .Where(m => m.IsPublic || m.IsFamily);
     }
@@ -297,6 +427,18 @@ public class TrimSafeOverloadTests
         var arity = method.IsGenericMethod ? $"<{method.GetGenericArguments().Length}>" : "";
         return $"{method.DeclaringType!.Name}.{method.Name}{arity}({parameters})";
     }
+
+    public interface IMaxArgs
+    {
+        int max { get; }
+    }
+
+    public interface ILimitArgs : IMaxArgs
+    {
+        string field { get; }
+    }
+
+    public sealed record LimitArgs(int max, string field) : ILimitArgs;
 
     public class BaseArgs
     {

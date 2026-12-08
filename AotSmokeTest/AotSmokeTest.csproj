@@ -2,8 +2,7 @@
 
     <!--
         Publishes both packages with Native AOT and checks, at run time, that parameters passed as anonymous
-        objects survive trimming. CI only builds it (the AOT analyzers run during build); to compile and run
-        the native binary:
+        objects survive trimming. CI publishes and runs it in the "Native AOT smoke test" step; locally:
             dotnet publish AotSmokeTest -c Release -r linux-x64
             AotSmokeTest/bin/Release/net11.0/linux-x64/publish/AotSmokeTest
     -->

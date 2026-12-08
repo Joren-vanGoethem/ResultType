@@ -113,7 +113,7 @@ public class RuleBuilder<T, TProperty>
     /// A lambda that returns an anonymous object binds to <see cref="WithMessage{TArgs}"/> instead; this
     /// overload is what a factory typed to return <see cref="object"/> binds to.
     /// </summary>
-    [RequiresUnreferencedCode(TrimMessages.ObjectParameters)]
+    [RequiresUnreferencedCode(TrimAnnotations.ObjectParametersFactory)]
     public RuleBuilder<T, TProperty> WithMessage(ValidationKeyDefinition key, Func<T, object> parametersFactory)
     {
         Func<T, ParameterSnapshot>? snapshots = parametersFactory is null
@@ -127,7 +127,7 @@ public class RuleBuilder<T, TProperty>
     /// whose return type is known: <c>WithMessage(key, x => new { max = x.Limit })</c>. The properties are read
     /// from <typeparamref name="TArgs"/>, which the trimmer keeps, so the rule is safe in a trimmed or Native AOT app.
     /// </summary>
-    public RuleBuilder<T, TProperty> WithMessage<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicProperties)] TArgs>(
+    public RuleBuilder<T, TProperty> WithMessage<[DynamicallyAccessedMembers(TrimAnnotations.ParameterProperties)] TArgs>(
         ValidationKeyDefinition key, Func<T, TArgs> parametersFactory)
     {
         ArgumentNullException.ThrowIfNull(parametersFactory);

@@ -26,8 +26,9 @@ jobs:
       run: dotnet build --no-restore
     - name: Test
       run: dotnet test --no-build --verbosity normal
-    # The build step already runs the trim and AOT analyzers over both packages and AotSmokeTest. This runs
-    # the smoke checks on the JIT in about a second; the Native AOT publish stays a local step (see
-    # AotSmokeTest/AotSmokeTest.csproj) because it needs a native toolchain and takes much longer.
-    - name: Smoke test (JIT)
-      run: dotnet run --project AotSmokeTest --no-build
+    # Native AOT-compiles AotSmokeTest (the runner image ships clang) and runs the binary, which exits 1 when
+    # trimming removed a parameter's properties. The publish treats any IL warning from either package as an error.
+    - name: Native AOT smoke test
+      run: |
+        dotnet publish AotSmokeTest -c Release -r linux-x64
+        AotSmokeTest/bin/Release/net11.0/linux-x64/publish/AotSmokeTest

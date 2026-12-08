@@ -26,9 +26,22 @@ namespace JV.ResultUtilities.ValidationMessage
         /// </summary>
         public IReadOnlyDictionary<string, object?> NamedParameters { get; }
 
-        [RequiresUnreferencedCode(TrimMessages.ObjectParameters)]
+        /// <summary>
+        /// Creates a message from parameters typed as <see cref="object"/>, reading an object's runtime type.
+        /// A subclass that passes positional values or null binds to the <c>object?[]</c> overload instead.
+        /// </summary>
+        [RequiresUnreferencedCode(TrimAnnotations.ObjectParameters)]
         protected ValidationMessage(ValidationKeyDefinition keyDefinition, object? parameters)
             : this(keyDefinition, ParameterSnapshot.OfRuntimeType(parameters))
+        {
+        }
+
+        /// <summary>
+        /// Creates a message from positional parameters, one per declared parameter, or the defaults when
+        /// <paramref name="parameters"/> is null. Safe in a trimmed or Native AOT app.
+        /// </summary>
+        protected ValidationMessage(ValidationKeyDefinition keyDefinition, object?[]? parameters)
+            : this(keyDefinition, ParameterSnapshot.Of(parameters))
         {
         }
 
@@ -39,7 +52,7 @@ namespace JV.ResultUtilities.ValidationMessage
             {
                 // Named after the public argument, which is what the caller passed.
                 throw new ArgumentException(
-                    $"Parameters do not match the required definition. Expected {keyDefinition.Parameters.Count} parameters of types: {string.Join(", ", keyDefinition.Parameters.Select(p => $"{p.Name} ({p.Type})"))}. Received {CountReceived(snapshot)} parameters.",
+                    $"Parameters do not match the required definition. Expected {keyDefinition.Parameters.Count} parameters of types: {string.Join(", ", keyDefinition.Parameters.Select(p => $"{p.Name} ({p.Type})"))}. Received {CountReceived(snapshot)} parameters.{snapshot.StaticTypeHint()}",
                     "parameters");
             }
 
@@ -107,7 +120,7 @@ namespace JV.ResultUtilities.ValidationMessage
         /// A call with an anonymous object binds to <see cref="Create{TArgs}"/> instead; this overload is what an
         /// <see cref="object"/>-typed variable binds to.
         /// </summary>
-        [RequiresUnreferencedCode(TrimMessages.ObjectParameters)]
+        [RequiresUnreferencedCode(TrimAnnotations.ObjectParameters)]
         public static ValidationMessage Create(ValidationKeyDefinition keyDefinition, object? parameters)
         {
             return new ValidationMessage(keyDefinition, ParameterSnapshot.OfRuntimeType(parameters));
@@ -123,10 +136,13 @@ namespace JV.ResultUtilities.ValidationMessage
         /// Creates a message from a value whose static type is known: an anonymous object, a dictionary, an
         /// enumerable or a single value. Properties are read from <typeparamref name="TArgs"/>, whose annotation
         /// makes the trimmer keep them, so <c>Create(key, new { max = 5 })</c> is safe in a trimmed or Native AOT
-        /// app. A value typed as a base class or interface is read through that type's properties, not its
-        /// runtime type's; pass an <see cref="object"/> to read the runtime type.
+        /// app. The properties come from the static type, not the runtime type: a value typed as a base class
+        /// or interface is read through that type's properties, an interface's inherited interfaces are not read,
+        /// and a generic caller whose own type argument is <see cref="object"/> reads no properties. Call
+        /// <see cref="Create(ValidationKeyDefinition, object)"/> with an <see cref="object"/>-typed value to read
+        /// the runtime type instead.
         /// </summary>
-        public static ValidationMessage Create<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicProperties)] TArgs>(
+        public static ValidationMessage Create<[DynamicallyAccessedMembers(TrimAnnotations.ParameterProperties)] TArgs>(
             ValidationKeyDefinition keyDefinition, TArgs parameters)
         {
             return new ValidationMessage(keyDefinition, ParameterSnapshot.Of(parameters));
