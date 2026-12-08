@@ -9,7 +9,7 @@
 
 ## Requirements
 
-Both packages target `net11.0` and use C# 15. From version 11.1.0 they no longer support .NET 10; stay on 11.0.x if you cannot upgrade. Building the repository needs the .NET 11 SDK (11.0.100 or later, pinned in `global.json`).
+From version 11.1.0, both packages target `net11.0` only. If your app still runs on .NET 10, stay on 11.0.x. Your own code needs no particular C# version. Building this repository needs the .NET 11 SDK, 11.0.100 or later; `global.json` sets that minimum and rolls forward to newer SDKs.
 
 ## Overview
 

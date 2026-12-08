@@ -132,10 +132,10 @@ namespace JV.ResultUtilities
 
         public static Result<TValue> Ok<TValue>(TValue value) => Result<TValue>.Create(value);
 
-        public static Result Error(ValidationKeyDefinition validationKey, object[] parameters)
+        public static Result Error(ValidationKeyDefinition validationKey, object?[]? parameters)
             => new(ValidationMessage.ValidationMessage.Create(validationKey, parameters));
 
-        public static Result Error(ValidationKeyDefinition validationKey, object parameter)
+        public static Result Error(ValidationKeyDefinition validationKey, object? parameter)
             => new(ValidationMessage.ValidationMessage.Create(validationKey, parameter));
 
         public static Result Error(ValidationKeyDefinition validationKey)
@@ -176,13 +176,13 @@ namespace JV.ResultUtilities
         /// <summary>
         /// Creates a failed Result&lt;T&gt; with the specified validation key and a single parameter.
         /// </summary>
-        public static Result<T> Error<T>(ValidationKeyDefinition validationKey, object parameter)
+        public static Result<T> Error<T>(ValidationKeyDefinition validationKey, object? parameter)
             => Create<T>(default!, new[] { ValidationMessage.ValidationMessage.Create(validationKey, parameter) });
 
         /// <summary>
         /// Creates a failed Result&lt;T&gt; with the specified validation key and parameters.
         /// </summary>
-        public static Result<T> Error<T>(ValidationKeyDefinition validationKey, object[] parameters)
+        public static Result<T> Error<T>(ValidationKeyDefinition validationKey, object?[]? parameters)
             => Create<T>(default!, new[] { ValidationMessage.ValidationMessage.Create(validationKey, parameters) });
 
         public static implicit operator Result(ValidationMessage.ValidationMessage error) => Error(error);
