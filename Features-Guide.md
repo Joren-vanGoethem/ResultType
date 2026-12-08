@@ -972,7 +972,7 @@ var imported = await products.TraverseAllAsync((product, ct) => importService.Im
 
 ### Performance
 
-The packages ship with compiler-generated async state machines, not .NET 11 runtime async, because the measured result on .NET 11.0.0 is mixed. With runtime async, a `MapAsync → BindAsync → DoAsync` chain over completed tasks allocated 696 B instead of 912 B. The same chain with delegates that suspend allocated 1631 B instead of 1431 B, which is the case closest to real I/O. `ValidateAsync` allocated 1224 B instead of 1296 B, or 448 B instead of 520 B in short-circuit mode. `TraverseAllAsync` allocated the same either way. Time differences were small, and most fell within the noise. The pull request for issue #22 holds the full result tables.
+The packages ship with compiler-generated async state machines, not .NET 11 runtime async, because on .NET 11.0.0 runtime async saves nothing. A `MapAsync → BindAsync → DoAsync` chain over completed tasks allocated 456 B either way. The same chain with delegates that suspend, which is the case closest to real I/O, allocated 920 B with state machines and 1264 B with runtime async. `ValidateAsync` allocated 712 B with state machines and 752 B with runtime async, and 448 B either way in short-circuit mode. `TraverseAllAsync` allocated the same either way. Time differences were small, and most fell within the noise. The pull requests for issues #22 and #53 hold the full result tables.
 
 To measure on your own machine, run:
 

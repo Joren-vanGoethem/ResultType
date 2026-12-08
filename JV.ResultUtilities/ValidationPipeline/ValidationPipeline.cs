@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -52,7 +51,7 @@ public class ValidationPipeline<T>
         if (ShortCircuit && messages.Count > 0)
             return Result.Error(messages);
 
-        messages.AddRange(await CollectAsyncMessagesAsync(value, cancellationToken));
+        await AddAsyncMessagesAsync(messages, value, cancellationToken);
         return ToResult(value, messages);
     }
 
@@ -83,41 +82,46 @@ public class ValidationPipeline<T>
         return messages;
     }
 
-    private Task<IReadOnlyList<ValidationMessage.ValidationMessage>> CollectAsyncMessagesAsync(
-        T value, CancellationToken cancellationToken)
+    /// <summary>
+    /// Runs the asynchronous rules and adds their messages to <paramref name="messages"/>. The helpers return
+    /// <see cref="ValueTask"/>, so rules that complete synchronously cost <see cref="ValidateAsync(T, CancellationToken)"/>
+    /// no second task.
+    /// </summary>
+    private ValueTask AddAsyncMessagesAsync(
+        List<ValidationMessage.ValidationMessage> messages, T value, CancellationToken cancellationToken)
     {
         if (_asyncValidators.Count == 0)
-            return Task.FromResult<IReadOnlyList<ValidationMessage.ValidationMessage>>([]);
+            return ValueTask.CompletedTask;
 
         if (ShortCircuit)
-            return FirstAsyncFailureAsync(value, cancellationToken);
+            return AddFirstAsyncFailureAsync(messages, value, cancellationToken);
 
-        return AllAsyncFailuresAsync(value, cancellationToken);
+        return AddAllAsyncFailuresAsync(messages, value, cancellationToken);
     }
 
-    private async Task<IReadOnlyList<ValidationMessage.ValidationMessage>> FirstAsyncFailureAsync(
-        T value, CancellationToken cancellationToken)
+    private async ValueTask AddFirstAsyncFailureAsync(
+        List<ValidationMessage.ValidationMessage> messages, T value, CancellationToken cancellationToken)
     {
         foreach (var validator in _asyncValidators)
         {
             cancellationToken.ThrowIfCancellationRequested();
             var result = await validator(value, cancellationToken);
             if (result.IsFailure)
-                return result.ValidationMessages;
+            {
+                messages.AddRange(result.ValidationMessages);
+                return;
+            }
         }
-
-        return [];
     }
 
-    private async Task<IReadOnlyList<ValidationMessage.ValidationMessage>> AllAsyncFailuresAsync(
-        T value, CancellationToken cancellationToken)
+    private async ValueTask AddAllAsyncFailuresAsync(
+        List<ValidationMessage.ValidationMessage> messages, T value, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        // Each call runs inside its own async lambda, so a rule that throws synchronously faults its own
-        // task instead of abandoning the rules that already started.
-        var results = await Task.WhenAll(
-            _asyncValidators.Select(async validator => await validator(value, cancellationToken)));
-        return results.SelectMany(result => result.ValidationMessages).ToList();
+        var results = await ParallelBatch.WhenAll(
+            _asyncValidators, static (validator, item, ct) => validator(item, ct), value, cancellationToken);
+        foreach (var result in results)
+            messages.AddRange(result.ValidationMessages);
     }
 
     private static Result<T> ToResult(T value, List<ValidationMessage.ValidationMessage> messages)
