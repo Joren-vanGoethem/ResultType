@@ -458,7 +458,7 @@ var AllDefaultsKey = ValidationKeyDefinition.Create("all.defaults")
 ValidationMessage.Create(AllDefaultsKey); // uses all defaults
 ```
 
-For anonymous objects and other plain objects, the library reflects over the type once and caches its readable properties per type, so creating messages from the same anonymous type on a hot path costs no repeated reflection.
+For anonymous objects and other plain objects, the library looks up the type's readable properties once and caches that list per type. Reading the values still uses reflection (`PropertyInfo.GetValue`) on every message, so the cache removes the property lookup, not all reflection cost.
 
 ### Field Names
 

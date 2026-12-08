@@ -1,21 +1,22 @@
 using System;
-using System.Collections.Concurrent;
 using System.Linq;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Threading;
 
 namespace JV.ResultUtilities.ValidationMessage
 {
     /// <summary>
-    /// Reflects over a parameter object's type once and keeps the result for the lifetime of the process,
+    /// Reflects over a parameter object's type once and keeps the result for as long as the type is alive,
     /// so creating a message from an anonymous object does not call <see cref="Type.GetProperties()"/>
     /// on every call. The filtering is the one the validation code has always used: every property
     /// <see cref="Type.GetProperties()"/> returns that can be read and is not an indexer.
     /// </summary>
     internal static class TypePropertyCache
     {
-        // Lazy makes the reflection run once per type even when threads race on the first lookup.
-        private static readonly ConcurrentDictionary<Type, Lazy<TypeProperties>> Cache = new();
+        // A weak table, so a cached type from a collectible AssemblyLoadContext does not keep that context
+        // alive. Lazy makes the reflection run once per type even when threads race on the first lookup.
+        private static readonly ConditionalWeakTable<Type, Lazy<TypeProperties>> Cache = new();
 
         private static int _reflectionCount;
 
@@ -38,7 +39,7 @@ namespace JV.ResultUtilities.ValidationMessage
         internal static int GetPublicPropertyCount(Type type) => Get(type).PublicCount;
 
         private static TypeProperties Get(Type type) =>
-            Cache.GetOrAdd(type, static key => new Lazy<TypeProperties>(() => Reflect(key))).Value;
+            Cache.GetValue(type, static key => new Lazy<TypeProperties>(() => Reflect(key))).Value;
 
         private static TypeProperties Reflect(Type type)
         {

@@ -28,7 +28,8 @@ namespace JV.ResultUtilities.ValidationMessage
         protected ValidationMessage(ValidationKeyDefinition keyDefinition, object? parameters)
         {
             if (keyDefinition == null) throw new ArgumentNullException(nameof(keyDefinition));
-            if (!keyDefinition.ValidateParameters(parameters))
+            var snapshot = ParameterSnapshot.Of(parameters);
+            if (!keyDefinition.ValidateSnapshot(snapshot))
             {
                 throw new ArgumentException(
                     $"Parameters do not match the required definition. Expected {keyDefinition.Parameters.Count} parameters of types: {string.Join(", ", keyDefinition.Parameters.Select(p => $"{p.Name} ({p.Type})"))}. Received {CountReceived(parameters)} parameters.",
@@ -37,8 +38,9 @@ namespace JV.ResultUtilities.ValidationMessage
 
             KeyDefinition = keyDefinition;
             TranslationKey = keyDefinition.TranslationKey;
-            // Validated just above; the public ResolveParameterValues would validate a second time.
-            var resolved = keyDefinition.ResolveValidatedParameterValues(parameters);
+            // Validated just above, from the same snapshot; the public ResolveParameterValues would validate
+            // a second time and enumerate a sequence again.
+            var resolved = keyDefinition.ResolveValidatedSnapshot(snapshot);
             Parameters = new string[resolved.Length];
             for (var i = 0; i < resolved.Length; i++)
                 Parameters[i] = keyDefinition.Parameters[i].FormatValue(resolved[i]!);

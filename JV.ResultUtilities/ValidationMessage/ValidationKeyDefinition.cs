@@ -100,8 +100,15 @@ namespace JV.ResultUtilities.ValidationMessage
             return new ValidationKeyDefinition(key, key, parameters);
         }
 
-        public bool ValidateParameters(object? parameters)
+        public bool ValidateParameters(object? parameters) => ValidateSnapshot(ParameterSnapshot.Of(parameters));
+
+        /// <summary>
+        /// <see cref="ValidateParameters"/> on parameters whose enumerable items were already read once, so a
+        /// caller that validates and then resolves does not enumerate a one-shot sequence twice.
+        /// </summary>
+        internal bool ValidateSnapshot(ParameterSnapshot snapshot)
         {
+            var parameters = snapshot.Value;
             if (parameters == null)
                 return Parameters.All(p => p.DefaultValue != null && p.ValidateValue(p.DefaultValue));
 
@@ -115,12 +122,8 @@ namespace JV.ResultUtilities.ValidationMessage
                 return ValidateNamed(dictionaryParams);
 
             // If it's an IEnumerable (and not string/object[] which are handled above), it might be positional
-            if (parameters is System.Collections.IEnumerable enumerable)
-            {
-                var items = ToList(enumerable);
-                if (items.Count == Parameters.Count)
-                    return ValidatePositional(items);
-            }
+            if (snapshot.Items is { } items && items.Count == Parameters.Count)
+                return ValidatePositional(items);
 
             return ValidateSingleValueOrProperties(parameters);
         }
@@ -207,26 +210,29 @@ namespace JV.ResultUtilities.ValidationMessage
         /// </summary>
         public object?[] ResolveParameterValues(object? parameters)
         {
-            if (!ValidateParameters(parameters))
+            var snapshot = ParameterSnapshot.Of(parameters);
+            if (!ValidateSnapshot(snapshot))
                 throw new ArgumentException("Parameters do not match the required definition", nameof(parameters));
 
-            return ResolveValidatedParameterValues(parameters);
+            return ResolveValidatedSnapshot(snapshot);
         }
 
         /// <summary>
         /// <see cref="ResolveParameterValues"/> without its <see cref="ValidateParameters"/> call, for a caller
-        /// that has just validated <paramref name="parameters"/> itself and must not pay for it twice.
+        /// that has just validated <paramref name="snapshot"/> with <see cref="ValidateSnapshot"/> and must not
+        /// pay for it twice.
         /// </summary>
-        internal object?[] ResolveValidatedParameterValues(object? parameters)
+        internal object?[] ResolveValidatedSnapshot(ParameterSnapshot snapshot)
         {
             var result = new object?[Parameters.Count];
-            FillResolvedValues(parameters, result);
-            EnsureAllResolved(parameters, result);
+            FillResolvedValues(snapshot, result);
+            EnsureAllResolved(snapshot.Value, result);
             return result;
         }
 
-        private void FillResolvedValues(object? parameters, object?[] result)
+        private void FillResolvedValues(ParameterSnapshot snapshot, object?[] result)
         {
+            var parameters = snapshot.Value;
             if (parameters == null)
             {
                 FillDefaults(result);
@@ -251,9 +257,9 @@ namespace JV.ResultUtilities.ValidationMessage
                 return;
             }
 
-            if (parameters is System.Collections.IEnumerable enumerable)
+            if (snapshot.Items is { } items)
             {
-                FillFromEnumerable(enumerable, result);
+                FillFromEnumerable(parameters, items, result);
                 return;
             }
 
@@ -286,9 +292,8 @@ namespace JV.ResultUtilities.ValidationMessage
             }
         }
 
-        private void FillFromEnumerable(System.Collections.IEnumerable enumerable, object?[] result)
+        private void FillFromEnumerable(object enumerable, List<object> items, object?[] result)
         {
-            var items = ToList(enumerable);
             if (items.Count == Parameters.Count)
             {
                 FillPositional(items, result);
@@ -368,12 +373,5 @@ namespace JV.ResultUtilities.ValidationMessage
 
         private static Dictionary<string, object?> ReadPropertyValues(PropertyInfo[] properties, object source) =>
             properties.ToDictionary(p => p.Name, p => p.GetValue(source));
-
-        private static List<object> ToList(System.Collections.IEnumerable enumerable)
-        {
-            var list = new List<object>();
-            foreach (var item in enumerable) list.Add(item);
-            return list;
-        }
     }
 }

@@ -19,29 +19,56 @@ public class ReflectionCacheBehaviourTests
         "Parameters do not match the required definition. Expected 3 parameters of types: " +
         "min (Integer), max (Integer), label (String). Received {0} parameters. (Parameter 'parameters')";
 
-    public static TheoryData<string, object, string[]> AcceptedInputs => new()
+    private static readonly ValidationKeyDefinition Limit = ValidationKeyDefinition.Create("probe.limit2",
+        new ValidationParameter("max", ParameterType.Integer),
+        new ValidationParameter("field", ParameterType.String));
+
+    public static TheoryData<object, string[]> AcceptedInputs => new()
     {
-        { "anonymous, all named", new { min = 1, max = 5, label = "x" }, ["1", "5", "x"] },
-        { "anonymous, other order, default filled", new { label = "x", min = 1 }, ["1", "10", "x"] },
-        { "anonymous, surplus property ignored", new { min = 1, extra = true }, ["1", "10", "n/a"] },
-        { "dictionary", new Dictionary<string, object> { ["min"] = 1, ["max"] = 5 }, ["1", "5", "n/a"] },
-        { "object[]", new object[] { 1, 5, "x" }, ["1", "5", "x"] },
-        { "single int", 3, ["3", "10", "n/a"] },
-        { "single decimal", 3m, ["3", "10", "n/a"] },
-        { "single string", "7", ["7", "10", "n/a"] },
-        { "list, positional", new List<object> { 1, 5, "x" }, ["1", "5", "x"] },
+        { new { min = 1, max = 5, label = "x" }, ["1", "5", "x"] },              // anonymous, all named
+        { new { label = "x", min = 1 }, ["1", "10", "x"] },                      // anonymous, other order, default filled
+        { new { min = 1, extra = true }, ["1", "10", "n/a"] },                   // anonymous, surplus property ignored
+        { new Dictionary<string, object> { ["min"] = 1, ["max"] = 5 }, ["1", "5", "n/a"] },
+        { new object[] { 1, 5, "x" }, ["1", "5", "x"] },
+        { 3, ["3", "10", "n/a"] },                                               // single int
+        { 3m, ["3", "10", "n/a"] },                                              // single decimal
+        { "7", ["7", "10", "n/a"] },                                             // single string
+        { new List<object> { 1, 5, "x" }, ["1", "5", "x"] },                     // other enumerable, positional
+        { new NumberedSequence("7", 1, 2), ["7", "10", "n/a"] },                 // other enumerable, count mismatch: single value
     };
 
     [Theory]
     [MemberData(nameof(AcceptedInputs))]
-    public void Create_ResolvesEveryInputShape(string shape, object input, string[] expected)
+    public void Create_ResolvesEveryInputShape(object input, string[] expected)
     {
         var message = ValidationMessage.Create(Range, input);
 
-        Assert.True(expected.SequenceEqual(message.Parameters), shape);
+        Assert.Equal(expected, message.Parameters);
         Assert.Equal(expected, Range.FormatParameters(input));
         Assert.Equal(["min", "max", "label"], message.NamedParameters.Keys);
         Assert.Equal(Range.ResolveParameterValues(input), message.NamedParameters.Values);
+    }
+
+    [Fact]
+    public void Create_EnumerableWithCountMismatch_ResolvesFromItsProperties()
+    {
+        var input = new NamedSequence { max = 4, field = "bag" };
+
+        var message = ValidationMessage.Create(Limit, input);
+
+        Assert.Equal(["4", "bag"], message.Parameters);
+        Assert.Equal(["4", "bag"], Limit.FormatParameters(input));
+        Assert.Equal(4, message.NamedParameters["max"]);
+    }
+
+    [Fact]
+    public void Create_OneShotEnumerable_IsEnumeratedOnce()
+    {
+        var message = ValidationMessage.Create(Limit, new OneShotSequence(3, "once"));
+
+        Assert.Equal(["3", "once"], message.Parameters);
+        Assert.Equal(["3", "once"], Limit.FormatParameters(new OneShotSequence(3, "once")));
+        Assert.Equal([3, "once"], Limit.ResolveParameterValues(new OneShotSequence(3, "once")));
     }
 
     [Fact]
@@ -65,24 +92,24 @@ public class ReflectionCacheBehaviourTests
         Assert.Equal("x", message.NamedParameters["label"]);
     }
 
-    public static TheoryData<string, object, int> RejectedInputs => new()
+    public static TheoryData<object, int> RejectedInputs => new()
     {
-        { "anonymous, required missing", new { max = 5 }, 1 },
-        { "anonymous, wrong type", new { min = "abc", max = 5 }, 2 },
-        { "object[], wrong count", new object[] { 1, 5 }, 2 },
-        { "dictionary, required missing", new Dictionary<string, object> { ["max"] = 5 }, 1 },
+        { new { max = 5 }, 1 },                                                  // anonymous, required missing
+        { new { min = "abc", max = 5 }, 2 },                                     // anonymous, wrong type
+        { new object[] { 1, 5 }, 2 },                                            // object[], wrong count
+        { new Dictionary<string, object> { ["max"] = 5 }, 1 },                   // dictionary, required missing
         // The count covers every public property, including the indexer and the write-only one.
-        { "indexer and write-only property", new IndexedValue(), 3 },
+        { new IndexedValue(), 3 },
     };
 
     [Theory]
     [MemberData(nameof(RejectedInputs))]
-    public void Create_RejectsWithTheSameMessage(string shape, object input, int receivedCount)
+    public void Create_RejectsWithTheSameMessage(object input, int receivedCount)
     {
         var error = Assert.Throws<ArgumentException>(() => ValidationMessage.Create(Range, input));
 
         Assert.Equal(string.Format(RangeMismatch, receivedCount), error.Message);
-        Assert.True(error.ParamName == "parameters", shape);
+        Assert.Equal("parameters", error.ParamName);
     }
 
     [Fact]
@@ -91,6 +118,39 @@ public class ReflectionCacheBehaviourTests
         var error = Assert.Throws<ArgumentException>(() => Range.ResolveParameterValues(new { max = 5 }));
 
         Assert.Equal("Parameters do not match the required definition (Parameter 'parameters')", error.Message);
+    }
+
+    /// <summary>Yields its items, and formats as a number, so a count mismatch can fall back to the value itself.</summary>
+    private sealed class NumberedSequence(string text, params object[] items) : System.Collections.IEnumerable
+    {
+        public System.Collections.IEnumerator GetEnumerator() => items.GetEnumerator();
+
+        public override string ToString() => text;
+    }
+
+    /// <summary>Yields nothing, so parameters can only come from its properties.</summary>
+    private sealed class NamedSequence : System.Collections.IEnumerable
+    {
+        public int max { get; init; }
+
+        public string field { get; init; } = "";
+
+        public System.Collections.IEnumerator GetEnumerator() => Array.Empty<object>().GetEnumerator();
+    }
+
+    /// <summary>A stream-like sequence: a second enumeration fails.</summary>
+    private sealed class OneShotSequence(params object[] items) : System.Collections.IEnumerable
+    {
+        private bool _enumerated;
+
+        public System.Collections.IEnumerator GetEnumerator()
+        {
+            if (_enumerated)
+                throw new InvalidOperationException("OneShotSequence was enumerated twice.");
+
+            _enumerated = true;
+            return items.GetEnumerator();
+        }
     }
 
     private sealed class IndexedValue
@@ -226,11 +286,48 @@ public class TypePropertyCacheTests
     public void Cache_KeepsTheOriginalFiltering()
     {
         var type = typeof(MixedProperties);
-        var expected = type.GetProperties().Where(p => p.CanRead && p.GetIndexParameters().Length == 0);
 
-        Assert.Equal(expected, TypePropertyCache.GetReadableProperties(type));
-        Assert.Equal(type.GetProperties().Length, TypePropertyCache.GetPublicPropertyCount(type));
+        // Readable and static are kept; the write-only property and the indexer are not.
         Assert.Equal(["Readable", "Shared"], TypePropertyCache.GetReadableProperties(type).Select(p => p.Name).Order());
+        // Shared, Readable, WriteOnly and the indexer (Item).
+        Assert.Equal(4, TypePropertyCache.GetPublicPropertyCount(type));
+    }
+
+    [Fact]
+    public void ParameterTypeFromCollectibleContext_CanStillBeUnloaded()
+    {
+        var context = UseTypeFromCollectibleContext();
+
+        for (var attempt = 0; attempt < 10 && context.IsAlive; attempt++)
+        {
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+        }
+
+        Assert.False(context.IsAlive, "The property cache kept a collectible AssemblyLoadContext alive.");
+    }
+
+    /// <summary>
+    /// Loads a second copy of this test assembly into a collectible context, builds a message from an
+    /// instance of its <see cref="UnloadProbeParameters"/>, then starts the unload. Kept out of line so no
+    /// local in the caller still points at the context, the type or the instance.
+    /// </summary>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private static WeakReference UseTypeFromCollectibleContext()
+    {
+        var context = new System.Runtime.Loader.AssemblyLoadContext("reflection-cache-unload", isCollectible: true);
+        using (var image = File.OpenRead(typeof(UnloadProbeParameters).Assembly.Location))
+        {
+            var copy = context.LoadFromStream(image);
+            var probeType = copy.GetType(typeof(UnloadProbeParameters).FullName!, throwOnError: true)!;
+            Assert.NotEqual(typeof(UnloadProbeParameters), probeType);
+
+            var message = ValidationMessage.Create(Limit, Activator.CreateInstance(probeType));
+            Assert.Equal(["8", "unload"], message.Parameters);
+        }
+
+        context.Unload();
+        return new WeakReference(context);
     }
 
     [Fact]
@@ -298,4 +395,15 @@ public class TypePropertyCacheTests
 
         public string this[string key] => key;
     }
+}
+
+/// <summary>
+/// Parameter object for <see cref="TypePropertyCacheTests.ParameterTypeFromCollectibleContext_CanStillBeUnloaded"/>,
+/// which loads it from a second, collectible copy of this assembly. Only that test may use it.
+/// </summary>
+public sealed class UnloadProbeParameters
+{
+    public int max { get; } = 8;
+
+    public string field { get; } = "unload";
 }
