@@ -65,7 +65,7 @@ namespace JV.ResultUtilities.ValidationMessage
             if (!ValidateValue(value))
                 throw new ArgumentException($"Value is not valid for parameter type {Type}", nameof(value));
 
-            return value.ToString();
+            return value.ToString() ?? string.Empty;
         }
 
         private static bool IsValidEmail(string email)
@@ -75,7 +75,7 @@ namespace JV.ResultUtilities.ValidationMessage
                 var addr = new MailAddress(email);
                 return addr.Address == email;
             }
-            catch (FormatException _) // other exceptions will be thrown, we only want to catch FormatException
+            catch (FormatException) // other exceptions will be thrown, we only want to catch FormatException
             {
                 return false;
             }

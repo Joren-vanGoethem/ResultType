@@ -146,7 +146,7 @@ namespace ResultTests
                 errors.Add(ValidationMessage.Create(ProcessingErrorKey, request.Email));
 
             return errors.Any()
-                ? Result.Create<string>(null, errors)
+                ? Result.Create<string>(null!, errors)
                 : Result.Ok($"ValidUser-{request.Name}");
         }
     }

@@ -25,7 +25,7 @@ public static class ResultCollectionExtensions
         }
 
         return errors.Any()
-            ? Result.Create<IEnumerable<TResult>>(null, errors)
+            ? Result.Create<IEnumerable<TResult>>(default!, errors)
             : Result.Ok<IEnumerable<TResult>>(results);
     }
 
@@ -46,7 +46,7 @@ public static class ResultCollectionExtensions
         }
 
         return errors.Any()
-            ? Result.Create<IEnumerable<TResult>>(null, errors)
+            ? Result.Create<IEnumerable<TResult>>(default!, errors)
             : Result.Ok<IEnumerable<TResult>>(results);
     }
 
@@ -70,7 +70,7 @@ public static class ResultCollectionExtensions
         }
 
         return errors.Any()
-            ? Result.Create<IEnumerable<TResult>>(null, errors)
+            ? Result.Create<IEnumerable<TResult>>(default!, errors)
             : Result.Ok<IEnumerable<TResult>>(results);
     }
     

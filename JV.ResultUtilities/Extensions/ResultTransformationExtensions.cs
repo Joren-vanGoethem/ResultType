@@ -14,7 +14,7 @@ namespace JV.ResultUtilities.Extensions
         {
             return result.IsSuccessful
                 ? Result.Ok(mapper(result.Value))
-                : Result.Create<TResult>(default, result.ValidationMessages);
+                : Result.Fail<TResult>(result);
         }
 
         /// <summary>
@@ -26,7 +26,7 @@ namespace JV.ResultUtilities.Extensions
         {
             return result.IsSuccessful
                 ? binder(result.Value)
-                : Result.Create<TResult>(default, result.ValidationMessages);
+                : Result.Fail<TResult>(result);
         }
 
         /// <summary>

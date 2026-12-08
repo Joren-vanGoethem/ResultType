@@ -7,6 +7,10 @@
 | `JV.ResultUtilities` | The Result type, validation keys and messages, validation pipeline and `AbstractValidator<T>` |
 | `JV.ResultUtilities.AspNetCore` | `ResultException` → RFC 9457 ProblemDetails handler with per-key HTTP status, structured errors, translation seam and request validation filter |
 
+## Requirements
+
+Both packages target `net11.0` and use C# 15. From version 11.1.0 they no longer support .NET 10; stay on 11.0.x if you cannot upgrade. Building the repository needs the .NET 11 SDK (11.0.100 or later, pinned in `global.json`).
+
 ## Overview
 
 This package provides a robust Result type implementation for handling success and failure states in your application.

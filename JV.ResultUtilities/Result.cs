@@ -92,7 +92,7 @@ namespace JV.ResultUtilities
         public static implicit operator Result<TValue>(TValue value) => Result.Ok(value);
         public static implicit operator Result<TValue>(ValidationMessage.ValidationMessage error) => Result.Error(error);
         public static implicit operator Result<TValue>(ValidationMessage.ValidationMessage[] errors) =>
-            Result.Create<TValue>(default, errors);
+            Result.Create<TValue>(default!, errors);
     }
 
     public class Result : ResultType

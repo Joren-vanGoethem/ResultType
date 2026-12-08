@@ -8,16 +8,16 @@ namespace ResultTests;
 // Define a sample domain entity to use in tests
 public class User
 {
-    public string Username { get; set; }
-    public string Email { get; set; }
+    public required string Username { get; set; }
+    public required string Email { get; set; }
     public int Age { get; set; }
     public Guid Id { get; set; }
     public bool IsActive { get; set; }
-    public Uri Website { get; set; }
+    public Uri? Website { get; set; }
     public DateOnly BirthDate { get; set; }
     public TimeOnly PreferredLoginTime { get; set; }
     public TimeSpan SessionTimeout { get; set; }
-    public string PhoneNumber { get; set; }
+    public string? PhoneNumber { get; set; }
 }
 
 // Sample service that uses the validation system

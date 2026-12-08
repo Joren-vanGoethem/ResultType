@@ -25,7 +25,7 @@ namespace JV.ResultUtilities.ValidationMessage
         /// </summary>
         public IReadOnlyDictionary<string, object?> NamedParameters { get; }
 
-        protected ValidationMessage(ValidationKeyDefinition keyDefinition, object parameters)
+        protected ValidationMessage(ValidationKeyDefinition keyDefinition, object? parameters)
         {
             if (keyDefinition == null) throw new ArgumentNullException(nameof(keyDefinition));
             if (!keyDefinition.ValidateParameters(parameters))
@@ -83,12 +83,12 @@ namespace JV.ResultUtilities.ValidationMessage
             return named;
         }
 
-        public static ValidationMessage Create(ValidationKeyDefinition keyDefinition, object parameters)
+        public static ValidationMessage Create(ValidationKeyDefinition keyDefinition, object? parameters)
         {
             return new ValidationMessage(keyDefinition, parameters);
         }
 
-        public static ValidationMessage Create(ValidationKeyDefinition keyDefinition, params object[] parameters)
+        public static ValidationMessage Create(ValidationKeyDefinition keyDefinition, params object[]? parameters)
         {
             return new ValidationMessage(keyDefinition, parameters);
         }
