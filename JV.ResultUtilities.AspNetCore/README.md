@@ -78,6 +78,88 @@ An aborted request makes validation throw `OperationCanceledException`, and the 
 If you implement `IValidator` yourself, implement `ValidateObjectAsync(object, CancellationToken)`; the
 token-less `ValidateObjectAsync(object)` is a default interface method that calls it.
 
+## Minimal APIs
+
+Minimal API endpoints never run MVC filters, so `ValidateModelFilter` does not reach them. Two
+extensions give them the same validation and the same problem body, without throwing:
+
+- `.WithResultValidation()` on an endpoint or a route group runs the registered `IValidator` for each
+  handler argument whose runtime type has one, with `HttpContext.RequestAborted`. The first failure
+  answers with the problem body and the handler does not run.
+- `result.ToProblemResult()` turns a failed `Result` or `Result<T>` into an `IResult`
+  (`ResultProblemHttpResult`) that writes the problem body. It throws `InvalidOperationException` for a
+  successful result.
+
+```csharp
+builder.Services.AddResultProblemDetails<ResxResultMessageTranslator>();
+builder.Services.AddResultValidator<CreateUserValidator>();
+
+var app = builder.Build();
+app.UseExceptionHandler();   // still answers a ResultException thrown deeper down
+
+var users = app.MapGroup("/users").WithResultValidation();   // or app.MapPost(…).WithResultValidation()
+
+users.MapPost("/", (CreateUserRequest request) => TypedResults.Ok(request.Name));
+
+users.MapGet("/{id:guid}", async (Guid id, IUserService service, CancellationToken ct) =>
+{
+    var result = await service.GetAsync(id, ct);
+    return result.IsSuccessful ? Results.Ok(result.Value) : result.ToProblemResult();
+});
+```
+
+`ResultProblemHttpResult` fits a `Results<…>` union, which also documents the response in OpenAPI:
+
+```csharp
+users.MapGet("/{id:guid}", async Task<Results<Ok<UserResponse>, ResultProblemHttpResult>> (
+    Guid id, IUserService service, CancellationToken ct) =>
+{
+    var result = await service.GetAsync(id, ct);
+    return result.IsSuccessful ? TypedResults.Ok(UserResponse.Map(result.Value)) : result.ToProblemResult();
+});
+```
+
+All three paths build the body in `ResultProblemDetailsFactory`, which `AddResultProblemDetails`
+registers. For a client that accepts JSON, a thrown `ResultException`, a `WithResultValidation()` failure
+and a `ToProblemResult()` answer carry the same status, `type`, `title`, `detail`, `instance`, `traceId`,
+`requestId`, `errors` and `validation`. Inject the factory to build the body yourself:
+`factory.Create(httpContext, result.ValidationMessages)`.
+
+The new paths differ from the thrown path in three ways:
+
+- **Log category.** Both log the rejection at the same level with the same message, but the thrown path
+  logs under `ResultExceptionHandler` and the new paths under `ResultProblemDetailsFactory`.
+- **No exception.** `ProblemDetailsContext.Exception` is `null` on the new paths, so a
+  `CustomizeProblemDetails` callback or an `IProblemDetailsWriter` that reads it sees no exception.
+  `CustomizeProblemDetails` still runs.
+- **`Accept` headers that exclude JSON.** When no problem-details writer accepts the request (for
+  example `Accept: text/html`), `ToProblemResult()` and `WithResultValidation()` still write the JSON body
+  with its status, as `TypedResults.Problem` does. `ResultExceptionHandler` declines instead. The
+  framework then answers with the key's status and an empty body, or, when that status is 404, throws an
+  `InvalidOperationException` because `ExceptionHandlerOptions.AllowStatusCode404Response` is false.
+
+Validators and registration:
+
+- `WithResultValidation()` validates arguments in parameter order and stops at the first failure. It
+  skips `null` arguments and arguments whose runtime type has no validator.
+- Validator instances come from `HttpContext.RequestServices` on every request, so scoped validators and
+  validators with scoped dependencies work. To learn which types have validators, each
+  `WithResultValidation()` call resolves them once in a temporary scope when its first endpoint is
+  built; that is the only time a validator is created outside a request. `ValidateModelFilter` on the MVC path is a singleton and still takes its validators from the
+  root provider, so register validators for controllers as singletons.
+- An endpoint gets the filter only when one of its handler parameters can receive a type with a
+  registered validator. Other endpoints in a validated group run unfiltered.
+- `ResultProblemHttpResult` resolves the factory from the request services, so `AddResultProblemDetails`
+  is required.
+
+OpenAPI:
+
+- `WithResultValidation()` describes a `ResultProblemDetails` response with
+  `ResultProblemDetailsOptions.DefaultStatusCode` (400 unless you change it) on each endpoint it filters.
+  A `Results<…, ResultProblemHttpResult>` return type describes the same response.
+- A key that declares its own status (`WithHttpStatus(404)`) still answers with that status, but the
+  document does not list it. Add `.ProducesProblem(404)` to the endpoint so it does.
+
 ## Registering validators: `AddResultValidator<T>()` or scanning
 
 `AddResultValidation(params Assembly[])` scans the given assemblies, or the calling assembly when you pass none, and registers every concrete `IValidator` it finds. `AddResultValidator<TValidator>()` registers one validator you name. Both install `ValidateModelFilter` once, so you can call `AddResultValidator<T>()` for each validator.
@@ -91,4 +173,9 @@ The package is marked trim- and Native AOT-compatible. In a trimmed or AOT app, 
 
 Do not rely on scanning under Native AOT. `AddResultValidation` finds validators with `Assembly.GetTypes()`, which the trimmer cannot follow, so it is marked `[RequiresUnreferencedCode]` and the compiler warns (IL2026) at the call site. In a Native AOT binary the scan registers **no validators** and throws no exception, with or without an explicit assembly, unless something else in the app references the validator type. With no assemblies it falls back to `Assembly.GetCallingAssembly()`, which throws `NotSupportedException` when the app publishes with `StackTraceSupport=false`. Register every validator with `AddResultValidator<TValidator>()` instead.
 
-`ValidateModelFilter` is an MVC action filter, and ASP.NET Core MVC does not support Native AOT, so the filter only runs in apps that use MVC on the JIT. `ResultExceptionHandler` itself is an `IExceptionHandler` and does not depend on MVC.
+`ValidateModelFilter` is an MVC action filter, and ASP.NET Core MVC does not support Native AOT, so the filter only runs in apps that use MVC on the JIT. `ResultExceptionHandler`, `WithResultValidation()` and `ToProblemResult()` do not depend on MVC. They build with no trim or AOT analyzer warnings. CI publishes a minimal API app with Native AOT (`AotWebSmokeTest`) and checks over HTTP that a `WithResultValidation()` failure, a `ToProblemResult()` answer and a thrown `ResultException` each return their status and full problem body.
+
+Under Native AOT, the problem body serializes through source-generated JSON metadata. `AddResultProblemDetails` appends the package's own `JsonSerializerContext` to the HTTP JSON options (`ConfigureHttpJsonOptions`). That context covers `errors`, `validation` and these parameter value types: `string`, `bool`, every integer type, `float`, `double`, `decimal`, `Guid`, `DateTime`, `DateTimeOffset`, `DateOnly`, `TimeOnly`, `TimeSpan` and `Uri`. It is appended, so a resolver already in the chain answers first: the reflection resolver on the JIT, or a context the app inserts with `TypeInfoResolverChain.Insert(0, …)`. Two things are left to the app:
+
+- **Enums and other parameter types.** An enum value, a custom type, or a lenient message's surplus value cannot be listed in the package's context. Add the type to the app's own context, `[JsonSerializable(typeof(OrderState))]`, and the enum is written as its number. Without that, writing the body throws `NotSupportedException` and the request answers 500.
+- **Keep the resolver chain.** Insert the app's context into `TypeInfoResolverChain`. Assigning `SerializerOptions.TypeInfoResolver` after `AddResultProblemDetails` replaces the chain and drops the package's context.

@@ -1,0 +1,142 @@
+using System.Diagnostics;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.WebUtilities;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+
+namespace JV.ResultUtilities.AspNetCore;
+
+// Inside JV.ResultUtilities.* the bare name resolves to the ValidationMessage *namespace*; an alias
+// declared inside this namespace takes precedence and restores the type.
+using ValidationMessage = JV.ResultUtilities.ValidationMessage.ValidationMessage;
+
+/// <summary>
+/// Builds the RFC 9457 problem body for failed validation messages: the status comes from the failing
+/// keys, <c>detail</c> is the translated messages, and the <c>errors</c> and <c>validation</c>
+/// extensions carry the structured form. <see cref="ResultExceptionHandler"/>,
+/// <see cref="ResultEndpointConventionBuilderExtensions.WithResultValidation{TBuilder}"/> and
+/// <see cref="ResultProblemHttpResult"/> all build their body here, so a thrown failure and a returned
+/// one carry the same body for a client that accepts JSON. <c>AddResultProblemDetails</c> registers it
+/// as a singleton. It logs under its own category; <see cref="ResultExceptionHandler"/> keeps logging
+/// under the handler's.
+/// </summary>
+public sealed class ResultProblemDetailsFactory
+{
+    private static readonly Dictionary<int, string> StatusCodeTypeUris = new()
+    {
+        [400] = "https://tools.ietf.org/html/rfc9110#section-15.5.1",
+        [401] = "https://tools.ietf.org/html/rfc9110#section-15.5.2",
+        [403] = "https://tools.ietf.org/html/rfc9110#section-15.5.4",
+        [404] = "https://tools.ietf.org/html/rfc9110#section-15.5.5",
+        [405] = "https://tools.ietf.org/html/rfc9110#section-15.5.6",
+        [409] = "https://tools.ietf.org/html/rfc9110#section-15.5.10",
+        [410] = "https://tools.ietf.org/html/rfc9110#section-15.5.11",
+        [412] = "https://tools.ietf.org/html/rfc9110#section-15.5.13",
+        [422] = "https://tools.ietf.org/html/rfc9110#section-15.5.21",
+        [423] = "https://tools.ietf.org/html/rfc4918#section-11.3",
+        [500] = "https://tools.ietf.org/html/rfc9110#section-15.6.1",
+        [503] = "https://tools.ietf.org/html/rfc9110#section-15.6.4",
+    };
+
+    private readonly IResultMessageTranslator _translator;
+    private readonly IOptions<ResultProblemDetailsOptions> _options;
+    private readonly ILogger _logger;
+
+    public ResultProblemDetailsFactory(
+        IResultMessageTranslator translator,
+        IOptions<ResultProblemDetailsOptions> options,
+        ILogger<ResultProblemDetailsFactory> logger)
+        : this(translator, options, (ILogger)logger)
+    {
+    }
+
+    // Lets ResultExceptionHandler keep logging under its own category, as it did before the extraction.
+    internal ResultProblemDetailsFactory(
+        IResultMessageTranslator translator,
+        IOptions<ResultProblemDetailsOptions> options,
+        ILogger logger)
+    {
+        _translator = translator;
+        _options = options;
+        _logger = logger;
+    }
+
+    /// <summary>
+    /// Builds the problem body for <paramref name="messages"/> without writing it, and logs the
+    /// rejection at <see cref="ResultProblemDetailsOptions.ValidationFailureLogLevel"/>.
+    /// </summary>
+    public ProblemDetails Create(HttpContext httpContext, IReadOnlyList<ValidationMessage> messages)
+    {
+        ArgumentNullException.ThrowIfNull(httpContext);
+        ArgumentNullException.ThrowIfNull(messages);
+
+        var opts = _options.Value;
+        var statusCode = opts.SelectStatus(messages.Select(opts.ResolveStatus).ToArray());
+        var translated = messages.Select(Translate).ToArray();
+
+        var problem = new ProblemDetails
+        {
+            Status = statusCode,
+            Type = StatusCodeTypeUris.GetValueOrDefault(statusCode, "about:blank"),
+            Title = ReasonPhrases.GetReasonPhrase(statusCode),
+            Detail = string.Join(opts.MessageSeparator, translated),
+            Instance = $"{httpContext.Request.Method} {httpContext.Request.Path}",
+        };
+
+        var traceId = Activity.Current?.TraceId.ToString();
+        problem.Extensions["traceId"] = string.IsNullOrWhiteSpace(traceId) ? httpContext.TraceIdentifier : traceId;
+        problem.Extensions["requestId"] = httpContext.TraceIdentifier;
+
+        if (opts.IncludeErrorsExtension)
+            problem.Extensions["errors"] = BuildErrors(messages, translated, opts.UnnamedFieldKey);
+
+        if (opts.IncludeValidationExtension)
+            problem.Extensions["validation"] = BuildValidation(messages, translated);
+
+        _logger.Log(opts.ValidationFailureLogLevel,
+            "Request {Method} {Path} rejected with {StatusCode}: {ValidationKeys}",
+            httpContext.Request.Method, httpContext.Request.Path, statusCode,
+            messages.Select(m => m.TranslationKey).ToArray());
+
+        return problem;
+    }
+
+    private string Translate(ValidationMessage message)
+    {
+        var text = _translator.Translate(message);
+        return string.IsNullOrEmpty(text) ? message.TranslationKey : text;
+    }
+
+    private static Dictionary<string, string[]> BuildErrors(
+        IReadOnlyList<ValidationMessage> messages, string[] translated, string unnamedKey)
+    {
+        var grouped = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+        for (var i = 0; i < messages.Count; i++)
+        {
+            var field = messages[i].KeyDefinition?.FieldName ?? unnamedKey;
+            if (!grouped.TryGetValue(field, out var list))
+                grouped[field] = list = [];
+            list.Add(translated[i]);
+        }
+
+        return grouped.ToDictionary(g => g.Key, g => g.Value.ToArray(), StringComparer.Ordinal);
+    }
+
+    private static ValidationProblemEntry[] BuildValidation(
+        IReadOnlyList<ValidationMessage> messages, string[] translated)
+    {
+        var entries = new ValidationProblemEntry[messages.Count];
+        for (var i = 0; i < messages.Count; i++)
+        {
+            var m = messages[i];
+            entries[i] = new ValidationProblemEntry(
+                m.TranslationKey,
+                m.KeyDefinition?.FieldName,
+                translated[i],
+                m.NamedParameters);
+        }
+
+        return entries;
+    }
+}

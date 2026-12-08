@@ -414,4 +414,25 @@ public IActionResult CreateUser([FromBody] CreateUserRequest request)
 }
 ```
 
+With `JV.ResultUtilities.AspNetCore`, an `AbstractValidator<T>` runs before the endpoint instead, and a
+failure answers with an RFC 9457 problem body. Controllers get it from `AddResultValidation()` or
+`AddResultValidator<T>()`, which install an MVC filter. Minimal API endpoints opt in with
+`.WithResultValidation()`, and a failed pipeline result becomes the same body through
+`ToProblemResult()`:
+
+```c#
+builder.Services.AddResultProblemDetails();
+builder.Services.AddResultValidator<CreateUserRequestValidator>();
+
+app.MapPost("/users", (CreateUserRequest request) =>
+    {
+        var validationResult = userValidationPipeline.Validate(mapper.Map<User>(request));
+        if (validationResult.IsFailure)
+            return validationResult.ToProblemResult();
+
+        return Results.Ok(userService.Create(validationResult.Value));
+    })
+    .WithResultValidation();
+```
+
 

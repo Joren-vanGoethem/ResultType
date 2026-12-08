@@ -861,6 +861,31 @@ In a trimmed or Native AOT app, register each validator with `AddResultValidator
   exception message ever leaks through this package.
 - `IResultMessageTranslator` is the one interface you implement to translate keys.
 
+Minimal API endpoints get the same validation and the same body without an exception:
+
+```c#
+var users = app.MapGroup("/users").WithResultValidation();   // validators run before each handler
+
+users.MapGet("/{id:guid}", async (Guid id, IUserService service, CancellationToken ct) =>
+{
+    var result = await service.GetAsync(id, ct);
+    return result.IsSuccessful ? Results.Ok(result.Value) : result.ToProblemResult();
+});
+```
+
+- `WithResultValidation()` works on one endpoint or a route group. It runs the registered `IValidator`
+  for each argument whose type has one, with `HttpContext.RequestAborted`, and answers the first failure
+  with the problem body. The handler does not run. Validators come from the request scope, so scoped
+  validators work; MVC's `ValidateModelFilter` still uses singletons.
+- `ToProblemResult()` returns a `ResultProblemHttpResult`, which fits a `Results<Ok<T>, ResultProblemHttpResult>`
+  union. It throws `InvalidOperationException` for a successful result.
+- The exception handler, the endpoint filter and `ToProblemResult()` all build the body in
+  `ResultProblemDetailsFactory`, so a client that accepts JSON gets the same body from all three. The new
+  paths log under the factory's category, pass no exception to `CustomizeProblemDetails`, and write JSON
+  even when `Accept` excludes it.
+- Under Native AOT, add enum parameter types to the app's `JsonSerializerContext`; the package's own
+  context covers the other parameter types.
+
 See the package README for the full body and options.
 
 ## Async Pipelines

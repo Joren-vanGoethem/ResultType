@@ -20,6 +20,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "JV.ResultUtilities.Benchmar
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AotSmokeTest", "AotSmokeTest\AotSmokeTest.csproj", "{E09755E7-6B9D-4D27-AFA4-A0EA21CF002A}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AotWebSmokeTest", "AotWebSmokeTest\AotWebSmokeTest.csproj", "{3BB045AE-53BE-4BC7-9341-742421495381}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -126,6 +128,18 @@ Global
 		{E09755E7-6B9D-4D27-AFA4-A0EA21CF002A}.Release|x64.Build.0 = Release|Any CPU
 		{E09755E7-6B9D-4D27-AFA4-A0EA21CF002A}.Release|x86.ActiveCfg = Release|Any CPU
 		{E09755E7-6B9D-4D27-AFA4-A0EA21CF002A}.Release|x86.Build.0 = Release|Any CPU
+		{3BB045AE-53BE-4BC7-9341-742421495381}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{3BB045AE-53BE-4BC7-9341-742421495381}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{3BB045AE-53BE-4BC7-9341-742421495381}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{3BB045AE-53BE-4BC7-9341-742421495381}.Debug|x64.Build.0 = Debug|Any CPU
+		{3BB045AE-53BE-4BC7-9341-742421495381}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{3BB045AE-53BE-4BC7-9341-742421495381}.Debug|x86.Build.0 = Debug|Any CPU
+		{3BB045AE-53BE-4BC7-9341-742421495381}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{3BB045AE-53BE-4BC7-9341-742421495381}.Release|Any CPU.Build.0 = Release|Any CPU
+		{3BB045AE-53BE-4BC7-9341-742421495381}.Release|x64.ActiveCfg = Release|Any CPU
+		{3BB045AE-53BE-4BC7-9341-742421495381}.Release|x64.Build.0 = Release|Any CPU
+		{3BB045AE-53BE-4BC7-9341-742421495381}.Release|x86.ActiveCfg = Release|Any CPU
+		{3BB045AE-53BE-4BC7-9341-742421495381}.Release|x86.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
