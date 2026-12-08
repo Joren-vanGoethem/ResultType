@@ -5,142 +5,137 @@ namespace JV.ResultUtilities.Extensions
 {
     public static class TranslationKeyBuilderExtensions
     {
-        public static ValidationKeyDefinition WithStringParameter(this ValidationKeyDefinition definition,
-            string name, object? defaultValue = null)
+        extension(ValidationKeyDefinition definition)
         {
-            var parameters = new List<ValidationParameter>(definition.Parameters)
+            public ValidationKeyDefinition WithStringParameter(string name, object? defaultValue = null)
             {
-                new ValidationParameter(name, ParameterType.String, defaultValue)
-            };
+                var parameters = new List<ValidationParameter>(definition.Parameters)
+                {
+                    new ValidationParameter(name, ParameterType.String, defaultValue)
+                };
 
-            return ValidationKeyDefinition.Create(definition.Key, definition.TranslationKey, parameters.ToArray());
-        }
+                return ValidationKeyDefinition.Create(definition.Key, definition.TranslationKey, parameters.ToArray());
+            }
 
-        public static ValidationKeyDefinition WithIntParameter(this ValidationKeyDefinition definition, string name, object? defaultValue = null)
-        {
-            var parameters = new List<ValidationParameter>(definition.Parameters)
+            public ValidationKeyDefinition WithIntParameter(string name, object? defaultValue = null)
             {
-                new ValidationParameter(name, ParameterType.Integer, defaultValue)
-            };
+                var parameters = new List<ValidationParameter>(definition.Parameters)
+                {
+                    new ValidationParameter(name, ParameterType.Integer, defaultValue)
+                };
 
-            return ValidationKeyDefinition.Create(definition.Key, definition.TranslationKey, parameters.ToArray());
-        }
+                return ValidationKeyDefinition.Create(definition.Key, definition.TranslationKey, parameters.ToArray());
+            }
 
-        public static ValidationKeyDefinition WithDecimalParameter(this ValidationKeyDefinition definition,
-            string name, object? defaultValue = null)
-        {
-            var parameters = new List<ValidationParameter>(definition.Parameters)
+            public ValidationKeyDefinition WithDecimalParameter(string name, object? defaultValue = null)
             {
-                new ValidationParameter(name, ParameterType.Decimal, defaultValue)
-            };
+                var parameters = new List<ValidationParameter>(definition.Parameters)
+                {
+                    new ValidationParameter(name, ParameterType.Decimal, defaultValue)
+                };
 
-            return ValidationKeyDefinition.Create(definition.Key, definition.TranslationKey, parameters.ToArray());
-        }
+                return ValidationKeyDefinition.Create(definition.Key, definition.TranslationKey, parameters.ToArray());
+            }
 
-        public static ValidationKeyDefinition WithDateTimeParameter(this ValidationKeyDefinition definition,
-            string name, object? defaultValue = null)
-        {
-            var parameters = new List<ValidationParameter>(definition.Parameters)
+            public ValidationKeyDefinition WithDateTimeParameter(string name, object? defaultValue = null)
             {
-                new ValidationParameter(name, ParameterType.DateTime, defaultValue)
-            };
+                var parameters = new List<ValidationParameter>(definition.Parameters)
+                {
+                    new ValidationParameter(name, ParameterType.DateTime, defaultValue)
+                };
 
-            return ValidationKeyDefinition.Create(definition.Key, definition.TranslationKey, parameters.ToArray());
-        }
+                return ValidationKeyDefinition.Create(definition.Key, definition.TranslationKey, parameters.ToArray());
+            }
 
-        public static ValidationKeyDefinition WithTimeOnlyParameter(this ValidationKeyDefinition definition,
-            string name, object? defaultValue = null)
-        {
-            var parameters = new List<ValidationParameter>(definition.Parameters)
+            public ValidationKeyDefinition WithTimeOnlyParameter(string name, object? defaultValue = null)
             {
-                new ValidationParameter(name, ParameterType.TimeOnly, defaultValue)
-            };
+                var parameters = new List<ValidationParameter>(definition.Parameters)
+                {
+                    new ValidationParameter(name, ParameterType.TimeOnly, defaultValue)
+                };
 
-            return ValidationKeyDefinition.Create(definition.Key, definition.TranslationKey, parameters.ToArray());
-        }
+                return ValidationKeyDefinition.Create(definition.Key, definition.TranslationKey, parameters.ToArray());
+            }
 
-        public static ValidationKeyDefinition WithDateOnlyParameter(this ValidationKeyDefinition definition,
-            string name, object? defaultValue = null)
-        {
-            var parameters = new List<ValidationParameter>(definition.Parameters)
+            public ValidationKeyDefinition WithDateOnlyParameter(string name, object? defaultValue = null)
             {
-                new ValidationParameter(name, ParameterType.DateOnly, defaultValue)
-            };
+                var parameters = new List<ValidationParameter>(definition.Parameters)
+                {
+                    new ValidationParameter(name, ParameterType.DateOnly, defaultValue)
+                };
 
-            return ValidationKeyDefinition.Create(definition.Key, definition.TranslationKey, parameters.ToArray());
-        }
+                return ValidationKeyDefinition.Create(definition.Key, definition.TranslationKey, parameters.ToArray());
+            }
 
-        public static ValidationKeyDefinition WithBooleanParameter(this ValidationKeyDefinition definition,
-            string name, object? defaultValue = null)
-        {
-            var parameters = new List<ValidationParameter>(definition.Parameters)
+            public ValidationKeyDefinition WithBooleanParameter(string name, object? defaultValue = null)
             {
-                new ValidationParameter(name, ParameterType.Boolean, defaultValue)
-            };
+                var parameters = new List<ValidationParameter>(definition.Parameters)
+                {
+                    new ValidationParameter(name, ParameterType.Boolean, defaultValue)
+                };
 
-            return ValidationKeyDefinition.Create(definition.Key, definition.TranslationKey, parameters.ToArray());
-        }
+                return ValidationKeyDefinition.Create(definition.Key, definition.TranslationKey, parameters.ToArray());
+            }
 
-        public static ValidationKeyDefinition WithGuidParameter(this ValidationKeyDefinition definition, string name, object? defaultValue = null)
-        {
-            var parameters = new List<ValidationParameter>(definition.Parameters)
+            public ValidationKeyDefinition WithGuidParameter(string name, object? defaultValue = null)
             {
-                new ValidationParameter(name, ParameterType.Guid, defaultValue)
-            };
+                var parameters = new List<ValidationParameter>(definition.Parameters)
+                {
+                    new ValidationParameter(name, ParameterType.Guid, defaultValue)
+                };
 
-            return ValidationKeyDefinition.Create(definition.Key, definition.TranslationKey, parameters.ToArray());
-        }
+                return ValidationKeyDefinition.Create(definition.Key, definition.TranslationKey, parameters.ToArray());
+            }
 
-        public static ValidationKeyDefinition WithEnumParameter(this ValidationKeyDefinition definition, string name, object? defaultValue = null)
-        {
-            var parameters = new List<ValidationParameter>(definition.Parameters)
+            public ValidationKeyDefinition WithEnumParameter(string name, object? defaultValue = null)
             {
-                new ValidationParameter(name, ParameterType.Enum, defaultValue)
-            };
+                var parameters = new List<ValidationParameter>(definition.Parameters)
+                {
+                    new ValidationParameter(name, ParameterType.Enum, defaultValue)
+                };
 
-            return ValidationKeyDefinition.Create(definition.Key, definition.TranslationKey, parameters.ToArray());
-        }
+                return ValidationKeyDefinition.Create(definition.Key, definition.TranslationKey, parameters.ToArray());
+            }
 
-        public static ValidationKeyDefinition WithUriParameter(this ValidationKeyDefinition definition, string name, object? defaultValue = null)
-        {
-            var parameters = new List<ValidationParameter>(definition.Parameters)
+            public ValidationKeyDefinition WithUriParameter(string name, object? defaultValue = null)
             {
-                new ValidationParameter(name, ParameterType.Uri, defaultValue)
-            };
+                var parameters = new List<ValidationParameter>(definition.Parameters)
+                {
+                    new ValidationParameter(name, ParameterType.Uri, defaultValue)
+                };
 
-            return ValidationKeyDefinition.Create(definition.Key, definition.TranslationKey, parameters.ToArray());
-        }
+                return ValidationKeyDefinition.Create(definition.Key, definition.TranslationKey, parameters.ToArray());
+            }
 
-        public static ValidationKeyDefinition WithTimeSpanParameter(this ValidationKeyDefinition definition,
-            string name, object? defaultValue = null)
-        {
-            var parameters = new List<ValidationParameter>(definition.Parameters)
+            public ValidationKeyDefinition WithTimeSpanParameter(string name, object? defaultValue = null)
             {
-                new ValidationParameter(name, ParameterType.TimeSpan, defaultValue)
-            };
+                var parameters = new List<ValidationParameter>(definition.Parameters)
+                {
+                    new ValidationParameter(name, ParameterType.TimeSpan, defaultValue)
+                };
 
-            return ValidationKeyDefinition.Create(definition.Key, definition.TranslationKey, parameters.ToArray());
-        }
+                return ValidationKeyDefinition.Create(definition.Key, definition.TranslationKey, parameters.ToArray());
+            }
 
-        public static ValidationKeyDefinition WithEmailParameter(this ValidationKeyDefinition definition, string name, object? defaultValue = null)
-        {
-            var parameters = new List<ValidationParameter>(definition.Parameters)
+            public ValidationKeyDefinition WithEmailParameter(string name, object? defaultValue = null)
             {
-                new ValidationParameter(name, ParameterType.Email, defaultValue)
-            };
+                var parameters = new List<ValidationParameter>(definition.Parameters)
+                {
+                    new ValidationParameter(name, ParameterType.Email, defaultValue)
+                };
 
-            return ValidationKeyDefinition.Create(definition.Key, definition.TranslationKey, parameters.ToArray());
-        }
+                return ValidationKeyDefinition.Create(definition.Key, definition.TranslationKey, parameters.ToArray());
+            }
 
-        public static ValidationKeyDefinition WithPhoneNumberParameter(this ValidationKeyDefinition definition,
-            string name, object? defaultValue = null)
-        {
-            var parameters = new List<ValidationParameter>(definition.Parameters)
+            public ValidationKeyDefinition WithPhoneNumberParameter(string name, object? defaultValue = null)
             {
-                new ValidationParameter(name, ParameterType.PhoneNumber, defaultValue)
-            };
+                var parameters = new List<ValidationParameter>(definition.Parameters)
+                {
+                    new ValidationParameter(name, ParameterType.PhoneNumber, defaultValue)
+                };
 
-            return ValidationKeyDefinition.Create(definition.Key, definition.TranslationKey, parameters.ToArray());
+                return ValidationKeyDefinition.Create(definition.Key, definition.TranslationKey, parameters.ToArray());
+            }
         }
     }
 }

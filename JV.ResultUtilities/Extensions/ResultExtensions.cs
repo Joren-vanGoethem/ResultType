@@ -10,141 +10,161 @@ namespace JV.ResultUtilities.Extensions
 {
     public static class ResultExtensions
     {
-        public static void ThrowIfFailure(this Result result)
+        extension(Result result)
         {
-            if (result.IsFailure)
-                throw new ResultException(result);
+            public void ThrowIfFailure()
+            {
+                if (result.IsFailure)
+                    throw new ResultException(result);
+            }
+
+            /// <summary>
+            /// Executes the next result when the previous result was successful
+            /// </summary>
+            /// <param name="nextResult"></param>
+            /// <returns></returns>
+            public Result OnSuccess(Func<Result> nextResult)
+            {
+                if (result.IsFailure)
+                    return result;
+
+                return nextResult();
+            }
         }
 
-        public static void ThrowIfFailure<TValue>(this Result<TValue> result)
+        // A block of its own only to keep the type parameter name TValue this method has always had;
+        // the other Result<T> members below use T.
+        extension<TValue>(Result<TValue> result)
         {
-            if (result.IsFailure)
-                throw new ResultException(result.ValidationMessages);
+            public void ThrowIfFailure()
+            {
+                if (result.IsFailure)
+                    throw new ResultException(result.ValidationMessages);
+            }
         }
 
-        /// <summary>
-        /// True when the result failed and at least one of its messages carries <paramref name="key"/>.
-        /// Compares on <see cref="ValidationKeyDefinition.Key"/>, so two definitions created for the same
-        /// key string match even when they are different instances. Defined on <see cref="ResultType"/>
-        /// so one overload serves both <see cref="Result"/> and <see cref="Result{TValue}"/>.
-        /// </summary>
-        public static bool HasError(this ResultType result, ValidationKeyDefinition key)
+        extension(ResultType result)
         {
-            if (key == null) throw new ArgumentNullException(nameof(key));
-            return result.HasError(key.Key);
-        }
+            /// <summary>
+            /// True when the result failed and at least one of its messages carries <paramref name="key"/>.
+            /// Compares on <see cref="ValidationKeyDefinition.Key"/>, so two definitions created for the same
+            /// key string match even when they are different instances. Defined on <see cref="ResultType"/>
+            /// so one overload serves both <see cref="Result"/> and <see cref="Result{TValue}"/>.
+            /// </summary>
+            public bool HasError(ValidationKeyDefinition key)
+            {
+                if (key == null) throw new ArgumentNullException(nameof(key));
+                return result.HasError(key.Key);
+            }
 
-        /// <summary>
-        /// True when the result failed and at least one of its messages has exactly this key string.
-        /// </summary>
-        public static bool HasError(this ResultType result, string key)
-        {
-            if (key == null) throw new ArgumentNullException(nameof(key));
-            return result.IsFailure && result.ValidationMessages.Any(m => KeyOf(m) == key);
-        }
+            /// <summary>
+            /// True when the result failed and at least one of its messages has exactly this key string.
+            /// </summary>
+            public bool HasError(string key)
+            {
+                if (key == null) throw new ArgumentNullException(nameof(key));
+                return result.IsFailure && result.ValidationMessages.Any(m => KeyOf(m) == key);
+            }
 
-        /// <summary>
-        /// True when the result failed and at least one message key starts with <paramref name="keyPrefix"/>,
-        /// e.g. <c>"Backtest."</c> to ask "did anything about the backtest fail". Ordinal comparison.
-        /// </summary>
-        public static bool HasErrorWithPrefix(this ResultType result, string keyPrefix)
-        {
-            if (keyPrefix == null) throw new ArgumentNullException(nameof(keyPrefix));
-            return result.IsFailure &&
-                   result.ValidationMessages.Any(m => KeyOf(m).StartsWith(keyPrefix, StringComparison.Ordinal));
-        }
+            /// <summary>
+            /// True when the result failed and at least one message key starts with <paramref name="keyPrefix"/>,
+            /// e.g. <c>"Backtest."</c> to ask "did anything about the backtest fail". Ordinal comparison.
+            /// </summary>
+            public bool HasErrorWithPrefix(string keyPrefix)
+            {
+                if (keyPrefix == null) throw new ArgumentNullException(nameof(keyPrefix));
+                return result.IsFailure &&
+                       result.ValidationMessages.Any(m => KeyOf(m).StartsWith(keyPrefix, StringComparison.Ordinal));
+            }
 
-        /// <summary>
-        /// The messages of this result that carry <paramref name="key"/>; empty on success or when none match.
-        /// </summary>
-        public static IEnumerable<ValidationMessage.ValidationMessage> MessagesFor(this ResultType result,
-            ValidationKeyDefinition key)
-        {
-            if (key == null) throw new ArgumentNullException(nameof(key));
-            return result.ValidationMessages.Where(m => KeyOf(m) == key.Key);
+            /// <summary>
+            /// The messages of this result that carry <paramref name="key"/>; empty on success or when none match.
+            /// </summary>
+            public IEnumerable<ValidationMessage.ValidationMessage> MessagesFor(ValidationKeyDefinition key)
+            {
+                if (key == null) throw new ArgumentNullException(nameof(key));
+                return result.ValidationMessages.Where(m => KeyOf(m) == key.Key);
+            }
         }
 
         private static string KeyOf(ValidationMessage.ValidationMessage message)
             => message.KeyDefinition?.Key ?? message.TranslationKey;
-        
-        /// <summary>
-        /// Combines multiple results into one result carrying every message, in order.
-        /// Runs in one pass and builds a single result, however many inputs there are.
-        /// </summary>
-        public static Result MergeResults(this IEnumerable<Result> results)
-            => Result.Create(results.SelectMany(result => result.ValidationMessages));
 
-        /// <summary>
-        /// Combines multiple results into a result containing all values, in order. Fails with every
-        /// message from every failed input when any input failed. Runs in one pass.
-        /// </summary>
-        public static Result<IEnumerable<T>> MergeResults<T>(this IEnumerable<Result<T>> results)
+        extension(IEnumerable<Result> results)
         {
-            ArgumentNullException.ThrowIfNull(results);
-            var merger = new ValueMerger<T>();
-            foreach (var result in results)
-                merger.Add(result);
+            /// <summary>
+            /// Combines multiple results into one result carrying every message, in order.
+            /// Runs in one pass and builds a single result, however many inputs there are.
+            /// </summary>
+            public Result MergeResults()
+                => Result.Create(results.SelectMany(result => result.ValidationMessages));
 
-            return merger.ToResult();
-        }
-
-        /// <summary>
-        /// Awaits each task in order and combines the results into one result carrying every message.
-        /// </summary>
-        public static async Task<Result> MergeResults(this IEnumerable<Task<Result>> resultTasks)
-        {
-            var messages = new List<ValidationMessage.ValidationMessage>();
-            foreach (var resultTask in resultTasks)
-                messages.AddRange((await resultTask).ValidationMessages);
-
-            return Result.Create(messages);
-        }
-
-        /// <summary>
-        /// Executes the next result when the previous result was successful
-        /// </summary>
-        /// <param name="result"></param>
-        /// <param name="nextResult"></param>
-        /// <returns></returns>
-        public static Result OnSuccess(this Result result, Func<Result> nextResult)
-        {
-            if (result.IsFailure)
-                return result;
-
-            return nextResult();
-        }
-
-        /// <summary>
-        /// Loops over results and executes the next result when the previous result was successful
-        /// </summary>
-        /// <param name="results"></param>
-        /// <returns></returns>
-        public static Result OnSuccess(this IEnumerable<Result> results)
-        {
-            var previousResult = Result.Ok();
-
-            foreach (var result in results)
+            /// <summary>
+            /// Loops over results and executes the next result when the previous result was successful
+            /// </summary>
+            /// <returns></returns>
+            public Result OnSuccess()
             {
-                previousResult = previousResult.OnSuccess(() => result);
+                var previousResult = Result.Ok();
 
-                if (previousResult.IsFailure)
-                    return previousResult;
+                foreach (var result in results)
+                {
+                    previousResult = previousResult.OnSuccess(() => result);
+
+                    if (previousResult.IsFailure)
+                        return previousResult;
+                }
+
+                return previousResult;
             }
-
-            return previousResult;
         }
 
-        /// <summary>
-        /// Awaits each task in order and combines the results into a result containing all values.
-        /// Fails with every message from every failed input when any input failed.
-        /// </summary>
-        public static async Task<Result<IEnumerable<T>>> MergeResults<T>(this IEnumerable<Task<Result<T>>> results)
+        extension<T>(IEnumerable<Result<T>> results)
         {
-            var merger = new ValueMerger<T>();
-            foreach (var result in results)
-                merger.Add(await result);
+            /// <summary>
+            /// Combines multiple results into a result containing all values, in order. Fails with every
+            /// message from every failed input when any input failed. Runs in one pass.
+            /// </summary>
+            public Result<IEnumerable<T>> MergeResults()
+            {
+                ArgumentNullException.ThrowIfNull(results);
+                var merger = new ValueMerger<T>();
+                foreach (var result in results)
+                    merger.Add(result);
 
-            return merger.ToResult();
+                return merger.ToResult();
+            }
+        }
+
+        extension(IEnumerable<Task<Result>> resultTasks)
+        {
+            /// <summary>
+            /// Awaits each task in order and combines the results into one result carrying every message.
+            /// </summary>
+            public async Task<Result> MergeResults()
+            {
+                var messages = new List<ValidationMessage.ValidationMessage>();
+                foreach (var resultTask in resultTasks)
+                    messages.AddRange((await resultTask).ValidationMessages);
+
+                return Result.Create(messages);
+            }
+        }
+
+        extension<T>(IEnumerable<Task<Result<T>>> results)
+        {
+            /// <summary>
+            /// Awaits each task in order and combines the results into a result containing all values.
+            /// Fails with every message from every failed input when any input failed.
+            /// </summary>
+            public async Task<Result<IEnumerable<T>>> MergeResults()
+            {
+                var merger = new ValueMerger<T>();
+                foreach (var result in results)
+                    merger.Add(await result);
+
+                return merger.ToResult();
+            }
         }
 
         /// <summary>
@@ -177,6 +197,9 @@ namespace JV.ResultUtilities.Extensions
             }
         }
 
+        // Kept as a classic extension method: compiled from an extension block, its static form
+        // (ResultExtensions.Ensure(...)) would carry a bogus 'notnull' constraint on T in metadata and warn
+        // CS8714 for a nullable type argument (dotnet/roslyn#79896). The extension form is unaffected.
         public static Result<T> Ensure<T>(this Result<T> result,
             Func<T, bool> predicate,
             ValidationKeyDefinition errorKey,
@@ -189,6 +212,7 @@ namespace JV.ResultUtilities.Extensions
                 : Result.Error(errorKey, parameters);
         }
 
+        // Classic for the same reason as Ensure (dotnet/roslyn#79896).
         [Obsolete("Use Ensure instead. Filter is an alias for Ensure and will be removed in a future version.")]
         public static Result<T> Filter<T>(this Result<T> result,
             Func<T, bool> predicate,
@@ -198,52 +222,59 @@ namespace JV.ResultUtilities.Extensions
             return result.Ensure(predicate, errorKey, parameters);
         }
 
-        public static Result<T> Do<T>(this Result<T> result, Action<T> action)
-        {
-            if (result.IsSuccessful)
-                action(result.Value);
-            return result;
-        }
-
-        public static Task<Result<T>> DoAsync<T>(this Result<T> result, Func<T, Task> action)
-            => result.DoAsync((value, _) => action(value), CancellationToken.None);
-
-        /// <summary>
-        /// Runs <paramref name="action"/> with <paramref name="cancellationToken"/> when the result succeeded.
-        /// Throws <see cref="OperationCanceledException"/> instead of running it once the token is cancelled.
-        /// </summary>
-        public static async Task<Result<T>> DoAsync<T>(this Result<T> result, Func<T, CancellationToken, Task> action,
-            CancellationToken cancellationToken)
-        {
-            if (result.IsFailure)
-                return result;
-
-            cancellationToken.ThrowIfCancellationRequested();
-            await action(result.Value, cancellationToken);
-            return result;
-        }
-
-        public static Task<Result<T>> DoAsync<T>(this Task<Result<T>> resultTask, Func<T, Task> action)
-            => resultTask.DoAsync((value, _) => action(value), CancellationToken.None);
-
-        public static async Task<Result<T>> DoAsync<T>(this Task<Result<T>> resultTask,
-            Func<T, CancellationToken, Task> action, CancellationToken cancellationToken)
-            => await (await resultTask).DoAsync(action, cancellationToken);
-
-        public static async Task<Result<T>> Do<T>(this Task<Result<T>> resultTask, Action<T> action)
-        {
-            var result = await resultTask;
-            if (result.IsSuccessful)
-                action(result.Value);
-            return result;
-        }
-
+        // Classic for the same reason as Ensure (dotnet/roslyn#79896).
         /// <summary>
         /// Merges a typed result with a collection of non-generic results, combining all validation messages.
         /// </summary>
         public static Result<T> MergeResults<T>(this Result<T> result, IEnumerable<Result> results)
         {
             return result.Merge(results.ToArray());
+        }
+
+        extension<T>(Result<T> result)
+        {
+            public Result<T> Do(Action<T> action)
+            {
+                if (result.IsSuccessful)
+                    action(result.Value);
+                return result;
+            }
+
+            public Task<Result<T>> DoAsync(Func<T, Task> action)
+                => result.DoAsync((value, _) => action(value), CancellationToken.None);
+
+            /// <summary>
+            /// Runs <paramref name="action"/> with <paramref name="cancellationToken"/> when the result succeeded.
+            /// Throws <see cref="OperationCanceledException"/> instead of running it once the token is cancelled.
+            /// </summary>
+            public async Task<Result<T>> DoAsync(Func<T, CancellationToken, Task> action,
+                CancellationToken cancellationToken)
+            {
+                if (result.IsFailure)
+                    return result;
+
+                cancellationToken.ThrowIfCancellationRequested();
+                await action(result.Value, cancellationToken);
+                return result;
+            }
+        }
+
+        extension<T>(Task<Result<T>> resultTask)
+        {
+            public Task<Result<T>> DoAsync(Func<T, Task> action)
+                => resultTask.DoAsync((value, _) => action(value), CancellationToken.None);
+
+            public async Task<Result<T>> DoAsync(Func<T, CancellationToken, Task> action,
+                CancellationToken cancellationToken)
+                => await (await resultTask).DoAsync(action, cancellationToken);
+
+            public async Task<Result<T>> Do(Action<T> action)
+            {
+                var result = await resultTask;
+                if (result.IsSuccessful)
+                    action(result.Value);
+                return result;
+            }
         }
     }
 }
