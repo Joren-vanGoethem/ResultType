@@ -62,7 +62,7 @@ namespace JV.ResultUtilities.ValidationMessage
             RawParameters = rawParameters;
 
             if (rawParameters != null)
-                Parameters = rawParameters.Select(p => p?.ToString() ?? string.Empty).ToArray();
+                Parameters = rawParameters.Select(InvariantText.Of).ToArray();
             else
                 Parameters = [];
 
@@ -95,7 +95,7 @@ namespace JV.ResultUtilities.ValidationMessage
 
         /// <summary>
         /// Creates a ValidationMessage without parameter type validation.
-        /// Parameters are converted to strings via ToString().
+        /// Parameters are converted to strings with the invariant culture; null becomes an empty string.
         /// </summary>
         public static ValidationMessage CreateLenient(ValidationKeyDefinition keyDefinition, params object?[]? parameters)
         {

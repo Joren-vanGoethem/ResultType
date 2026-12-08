@@ -23,6 +23,10 @@ A practical guide to every feature in JV.ResultUtilities, with real-world exampl
   - [Defining Validation Keys](#defining-validation-keys)
   - [Parameter Passing](#parameter-passing)
   - [Field Names](#field-names)
+  - [Key Metadata](#key-metadata)
+  - [Named Parameters](#named-parameters)
+  - [Culture](#culture)
+  - [Matching on Keys](#matching-on-keys)
   - [Lenient Creation](#lenient-creation)
   - [Raw Parameters](#raw-parameters)
 - [Validation Pipeline](#validation-pipeline)
@@ -527,6 +531,36 @@ its index (`"2"`).
 **Use NamedParameters when:** serialising errors for a client — `parameters.maximum` beats guessing which
 `{n}` placeholder a value was.
 
+### Culture
+
+`Parameters` always uses the invariant culture, so the text does not depend on the culture of the thread
+that creates the message:
+
+```c#
+CultureInfo.CurrentCulture = new CultureInfo("nl-BE");
+var message = ValidationMessage.Create(AmountKey, new object[] { 1.5m, 100m });
+
+message.Parameters;               // ["1.5", "100"], never "1,5"
+message.NamedParameters["amount"]; // 1.5m, the raw decimal
+```
+
+String input to a numeric, date or time parameter is parsed with the invariant culture too, so `"1.5"` is a
+valid decimal on every server. ISO 8601 dates and times (`"2026-12-08"`, `"2026-12-08T14:30:00"`) are
+accepted everywhere. A string value is kept exactly as you passed it.
+
+If your translator shows numbers or dates in the reader's language, format the raw values in
+`NamedParameters` with the target culture instead of using `Parameters`:
+
+```c#
+var culture = CultureInfo.CurrentUICulture;
+var args = message.KeyDefinition.Parameters
+    .Select(p => message.NamedParameters[p.Name])
+    .ToArray();
+var text = string.Format(culture, template, args);
+```
+
+Before 11.1.0, `Parameters` used the creating thread's `CurrentCulture`.
+
 ### Matching on Keys
 
 `HasError`, `HasErrorWithPrefix` and `MessagesFor` are defined on `ResultType`, so they work on both
@@ -553,7 +587,7 @@ definition re-created in a test matches one declared in production code.
 
 ### Lenient Creation
 
-`CreateLenient` bypasses parameter type validation. Parameters are simply converted via `ToString()`.
+`CreateLenient` bypasses parameter type validation. Parameters are converted to strings with the invariant culture, and `null` becomes an empty string.
 
 ```c#
 // Scenario: bridging with external validation systems that provide arbitrary error data
@@ -577,7 +611,7 @@ var AmountKey = ValidationKeyDefinition.Create("payment.amount.exceeded")
 
 var message = ValidationMessage.Create(AmountKey, new object[] { 150.00m, 100.00m });
 
-message.Parameters;    // ["150.00", "100.00"] — formatted strings
+message.Parameters;    // ["150.00", "100.00"] — formatted strings, invariant culture
 message.RawParameters; // [150.00m, 100.00m]  — original decimal values
 
 // Scenario: programmatically inspect error parameters for retry logic
