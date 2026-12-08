@@ -3,4 +3,23 @@
   <PropertyGroup>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
   </PropertyGroup>
+
+  <!--
+    .NET 11 runtime async for the packaged libraries (issue #22): the runtime runs their async
+    methods instead of a compiler-generated state machine. Off by default, because the result is
+    mixed: it saves allocations on a completed MapAsync/BindAsync/DoAsync chain (696 B vs 912 B)
+    but adds them on the same chain when its delegates suspend (1631 B vs 1431 B). Pass
+    -p:RuntimeAsync=true to build the libraries with it; the benchmark project does that per job
+    to compare both. Tests, demos and benchmarks always keep the compiler default.
+  -->
+  <PropertyGroup>
+    <RuntimeAsync Condition="'$(RuntimeAsync)' == ''">false</RuntimeAsync>
+    <_JvRuntimeAsyncProject Condition="'$(MSBuildProjectName)' == 'JV.ResultUtilities' or '$(MSBuildProjectName)' == 'JV.ResultUtilities.AspNetCore'">true</_JvRuntimeAsyncProject>
+    <Features Condition="'$(RuntimeAsync)' == 'true' and '$(_JvRuntimeAsyncProject)' == 'true'">$(Features);runtime-async=on</Features>
+  </PropertyGroup>
+
+  <!-- The SDK's incremental-build hash ignores Features, so without this a toggle reuses the stale assembly. -->
+  <ItemGroup>
+    <CoreCompileCache Include="$(Features)" />
+  </ItemGroup>
 </Project>

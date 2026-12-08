@@ -35,6 +35,8 @@ A practical guide to every feature in JV.ResultUtilities, with real-world exampl
   - [Short-Circuit Mode](#short-circuit-mode)
 - [Exception Bridging](#exception-bridging)
 - [Async Pipelines](#async-pipelines)
+  - [Passing a cancellation token](#passing-a-cancellation-token)
+  - [Performance](#performance)
 
 ---
 
@@ -896,3 +898,15 @@ var imported = await products.TraverseAllAsync((product, ct) => importService.Im
 - A cancelled token throws `OperationCanceledException` before the delegate would run. A delegate that honours the token mid-run usually throws its subclass `TaskCanceledException`. `TraverseAllAsync` and `TraversePartialWithErrorsAsync` check it before each item; the parallel variants check it once before starting the batch.
 - A failed result still short-circuits: `MapAsync`, `BindAsync` and `DoAsync` return the failure without checking the token, because they run no delegate.
 - `MatchAsync` with synchronous handlers, `MapSync` and `BindSync` run no async delegate and have no token overload.
+
+### Performance
+
+The packages ship with compiler-generated async state machines, not .NET 11 runtime async, because the measured result on .NET 11.0.0 is mixed. With runtime async, a `MapAsync → BindAsync → DoAsync` chain over completed tasks allocated 696 B instead of 912 B. The same chain with delegates that suspend allocated 1631 B instead of 1431 B, which is the case closest to real I/O. `ValidateAsync` allocated 1224 B instead of 1296 B, or 448 B instead of 520 B in short-circuit mode. `TraverseAllAsync` allocated the same either way. Time differences were small, and most fell within the noise. The pull request for issue #22 holds the full result tables.
+
+To measure on your own machine, run:
+
+```bash
+dotnet run -c Release --project JV.ResultUtilities.Benchmarks -- --filter '*'
+```
+
+Each benchmark runs twice: against the library built with state machines (`StateMachine`, the baseline) and with runtime async (`RuntimeAsync`). To build the libraries with runtime async yourself, pass `-p:RuntimeAsync=true` to `dotnet build`, `dotnet test` or `dotnet pack`.
