@@ -79,6 +79,7 @@ namespace JV.ResultUtilities.Extensions
         /// </summary>
         public static Result<IEnumerable<T>> MergeResults<T>(this IEnumerable<Result<T>> results)
         {
+            ArgumentNullException.ThrowIfNull(results);
             var merger = new ValueMerger<T>();
             foreach (var result in results)
                 merger.Add(result);
@@ -145,7 +146,10 @@ namespace JV.ResultUtilities.Extensions
             return merger.ToResult();
         }
 
-        /// <summary>Collects values and messages in one pass, so merging n results costs O(n).</summary>
+        /// <summary>
+        /// Collects values and messages in one pass, so merging costs time linear in the number of
+        /// results and messages. Stops keeping values once a failure makes them unreachable.
+        /// </summary>
         private sealed class ValueMerger<T>
         {
             private readonly List<T> _values = [];
@@ -159,7 +163,8 @@ namespace JV.ResultUtilities.Extensions
                     return;
                 }
 
-                _values.Add(result.Value);
+                if (_messages.Count == 0)
+                    _values.Add(result.Value);
             }
 
             public Result<IEnumerable<T>> ToResult()
@@ -167,7 +172,7 @@ namespace JV.ResultUtilities.Extensions
                 if (_messages.Count > 0)
                     return Result.Create<IEnumerable<T>>(default!, _messages);
 
-                return Result.Ok<IEnumerable<T>>(_values.ToArray());
+                return Result.Ok<IEnumerable<T>>(_values.AsReadOnly());
             }
         }
 

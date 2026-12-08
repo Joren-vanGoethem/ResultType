@@ -40,7 +40,7 @@ public class MergeResultsScalingTests
         var results = Messages.Select(Result.Error).ToArray();
 
         AssertInOrder(results.MergeResults().ValidationMessages);
-        Assert.True(Allocated(() => results.MergeResults()) < AllocationBudget);
+        Assert.InRange(Allocated(() => results.MergeResults()), 0, AllocationBudget);
     }
 
     [Fact]
@@ -52,7 +52,7 @@ public class MergeResultsScalingTests
 
         Assert.True(merged.IsFailure);
         AssertInOrder(merged.ValidationMessages);
-        Assert.True(Allocated(() => results.MergeResults()) < AllocationBudget);
+        Assert.InRange(Allocated(() => results.MergeResults()), 0, AllocationBudget);
     }
 
     [Fact]
@@ -64,7 +64,7 @@ public class MergeResultsScalingTests
 
         Assert.True(merged.IsSuccessful);
         Assert.Equal(Enumerable.Range(0, Count), merged.Value);
-        Assert.True(Allocated(() => results.MergeResults()) < AllocationBudget);
+        Assert.InRange(Allocated(() => results.MergeResults()), 0, AllocationBudget);
     }
 
     [Fact]
@@ -84,6 +84,24 @@ public class MergeResultsScalingTests
         var tasks = Messages.Select(m => Task.FromResult(Result.Error(m)));
 
         AssertInOrder((await tasks.MergeResults()).ValidationMessages);
+    }
+
+    // Completed tasks make the async overloads run synchronously on this thread, so the per-thread
+    // allocation counter measures the whole merge.
+    [Fact]
+    public void AsyncNonGeneric_CompletedTasks_AllocatesLinearly()
+    {
+        var tasks = Messages.Select(m => Task.FromResult(Result.Error(m))).ToArray();
+
+        Assert.InRange(Allocated(() => tasks.MergeResults().GetAwaiter().GetResult()), 0, AllocationBudget);
+    }
+
+    [Fact]
+    public void AsyncGeneric_CompletedTasks_AllocatesLinearly()
+    {
+        var tasks = Messages.Select(m => Task.FromResult((Result<int>)m)).ToArray();
+
+        Assert.InRange(Allocated(() => tasks.MergeResults().GetAwaiter().GetResult()), 0, AllocationBudget);
     }
 
     [Fact]
@@ -132,5 +150,24 @@ public class MergeResultsScalingTests
             pipeline.AddRule(_ => Result.Error(message));
 
         AssertInOrder(pipeline.Validate(0).ValidationMessages);
+        Assert.InRange(Allocated(() => pipeline.Validate(0)), 0, AllocationBudget);
+    }
+
+    [Fact]
+    public void Generic_NullSource_ThrowsArgumentNullException()
+    {
+        IEnumerable<Result<int>> results = null!;
+
+        Assert.Throws<ArgumentNullException>(() => results.MergeResults());
+    }
+
+    [Fact]
+    public void Generic_SuccessfulValue_CannotBeMutatedThroughACast()
+    {
+        var merged = new[] { Result.Ok(1), Result.Ok(2) }.MergeResults();
+
+        var list = Assert.IsAssignableFrom<IList<int>>(merged.Value);
+        Assert.Throws<NotSupportedException>(() => list[0] = 99);
+        Assert.Equal([1, 2], merged.Value);
     }
 }
