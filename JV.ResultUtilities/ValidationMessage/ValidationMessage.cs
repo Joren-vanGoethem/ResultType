@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 using System.Linq;
 
 namespace JV.ResultUtilities.ValidationMessage
@@ -25,15 +26,21 @@ namespace JV.ResultUtilities.ValidationMessage
         /// </summary>
         public IReadOnlyDictionary<string, object?> NamedParameters { get; }
 
+        [RequiresUnreferencedCode(TrimMessages.ObjectParameters)]
         protected ValidationMessage(ValidationKeyDefinition keyDefinition, object? parameters)
+            : this(keyDefinition, ParameterSnapshot.OfRuntimeType(parameters))
+        {
+        }
+
+        private ValidationMessage(ValidationKeyDefinition keyDefinition, ParameterSnapshot snapshot)
         {
             if (keyDefinition == null) throw new ArgumentNullException(nameof(keyDefinition));
-            var snapshot = ParameterSnapshot.Of(parameters);
             if (!keyDefinition.ValidateSnapshot(snapshot))
             {
+                // Named after the public argument, which is what the caller passed.
                 throw new ArgumentException(
-                    $"Parameters do not match the required definition. Expected {keyDefinition.Parameters.Count} parameters of types: {string.Join(", ", keyDefinition.Parameters.Select(p => $"{p.Name} ({p.Type})"))}. Received {CountReceived(parameters)} parameters.",
-                    nameof(parameters));
+                    $"Parameters do not match the required definition. Expected {keyDefinition.Parameters.Count} parameters of types: {string.Join(", ", keyDefinition.Parameters.Select(p => $"{p.Name} ({p.Type})"))}. Received {CountReceived(snapshot)} parameters.",
+                    "parameters");
             }
 
             KeyDefinition = keyDefinition;
@@ -45,6 +52,7 @@ namespace JV.ResultUtilities.ValidationMessage
             for (var i = 0; i < resolved.Length; i++)
                 Parameters[i] = keyDefinition.Parameters[i].FormatValue(resolved[i]!);
 
+            var parameters = snapshot.Value;
             RawParameters = parameters is object[] arr ? arr : parameters != null ? [parameters] : null;
             NamedParameters = ZipNames(keyDefinition, resolved);
         }
@@ -53,13 +61,12 @@ namespace JV.ResultUtilities.ValidationMessage
         /// The parameter count the mismatch message reports: the array length, the collection count, or the
         /// number of public properties on any other object.
         /// </summary>
-        private static int CountReceived(object? parameters)
+        private static int CountReceived(ParameterSnapshot snapshot)
         {
-            if (parameters is object[] pArray) return pArray.Length;
-            if (parameters is System.Collections.ICollection col) return col.Count;
-            if (parameters != null) return TypePropertyCache.GetPublicPropertyCount(parameters.GetType());
+            if (snapshot.Value is object[] pArray) return pArray.Length;
+            if (snapshot.Value is System.Collections.ICollection col) return col.Count;
 
-            return 0;
+            return snapshot.PublicPropertyCount();
         }
 
         private readonly record struct LenientMarker;
@@ -94,14 +101,41 @@ namespace JV.ResultUtilities.ValidationMessage
             return named;
         }
 
+        /// <summary>
+        /// Creates a message from <paramref name="parameters"/> typed as <see cref="object"/>: a single value, a
+        /// dictionary, an enumerable or an object whose runtime type's public properties name the values.
+        /// A call with an anonymous object binds to <see cref="Create{TArgs}"/> instead; this overload is what an
+        /// <see cref="object"/>-typed variable binds to.
+        /// </summary>
+        [RequiresUnreferencedCode(TrimMessages.ObjectParameters)]
         public static ValidationMessage Create(ValidationKeyDefinition keyDefinition, object? parameters)
         {
-            return new ValidationMessage(keyDefinition, parameters);
+            return new ValidationMessage(keyDefinition, ParameterSnapshot.OfRuntimeType(parameters));
         }
 
+        /// <summary>Creates a message from positional parameters, one per declared parameter. Safe when trimmed.</summary>
         public static ValidationMessage Create(ValidationKeyDefinition keyDefinition, params object?[]? parameters)
         {
-            return new ValidationMessage(keyDefinition, parameters);
+            return new ValidationMessage(keyDefinition, ParameterSnapshot.Of(parameters));
+        }
+
+        /// <summary>
+        /// Creates a message from a value whose static type is known: an anonymous object, a dictionary, an
+        /// enumerable or a single value. Properties are read from <typeparamref name="TArgs"/>, whose annotation
+        /// makes the trimmer keep them, so <c>Create(key, new { max = 5 })</c> is safe in a trimmed or Native AOT
+        /// app. A value typed as a base class or interface is read through that type's properties, not its
+        /// runtime type's; pass an <see cref="object"/> to read the runtime type.
+        /// </summary>
+        public static ValidationMessage Create<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicProperties)] TArgs>(
+            ValidationKeyDefinition keyDefinition, TArgs parameters)
+        {
+            return new ValidationMessage(keyDefinition, ParameterSnapshot.Of(parameters));
+        }
+
+        /// <summary>Creates a message from an already-taken snapshot, for callers inside the library.</summary>
+        internal static ValidationMessage FromSnapshot(ValidationKeyDefinition keyDefinition, ParameterSnapshot snapshot)
+        {
+            return new ValidationMessage(keyDefinition, snapshot);
         }
 
         /// <summary>

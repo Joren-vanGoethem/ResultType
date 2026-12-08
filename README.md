@@ -11,6 +11,8 @@
 
 From version 11.1.0, both packages target `net11.0` only. If your app still runs on .NET 10, stay on 11.0.x. Your own code needs no particular C# version. Building this repository needs the .NET 11 SDK, 11.0.100 or later; `global.json` sets that minimum and rolls forward to newer SDKs.
 
+From version 11.1.0, both packages are trim- and Native AOT-compatible (`IsAotCompatible`). Calls that pass parameters as an anonymous object, a dictionary, an `object[]` or a single value keep working in a trimmed or AOT app with no warnings. The few calls that still need reflection over a runtime type are marked `[RequiresUnreferencedCode]`, so the compiler warns at the call site and the warning names the trim-safe alternative. See [Trimming and Native AOT](Features-Guide.md#trimming-and-native-aot).
+
 ## Overview
 
 This package provides a robust Result type implementation for handling success and failure states in your application.

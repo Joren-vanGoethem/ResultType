@@ -1,5 +1,8 @@
+using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
+using System.Linq;
 
 namespace JV.ResultUtilities.ValidationMessage
 {
@@ -10,10 +13,13 @@ namespace JV.ResultUtilities.ValidationMessage
     /// </summary>
     internal readonly struct ParameterSnapshot
     {
-        private ParameterSnapshot(object? value, List<object>? items)
+        private const DynamicallyAccessedMemberTypes Properties = DynamicallyAccessedMemberTypes.PublicProperties;
+
+        private ParameterSnapshot(object? value, List<object>? items, [DynamicallyAccessedMembers(Properties)] Type? propertySource)
         {
             Value = value;
             Items = items;
+            PropertySource = propertySource;
         }
 
         /// <summary>The parameters as the caller passed them.</summary>
@@ -25,15 +31,62 @@ namespace JV.ResultUtilities.ValidationMessage
         /// </summary>
         public List<object>? Items { get; }
 
-        public static ParameterSnapshot Of(object? value)
+        /// <summary>
+        /// The type whose public properties name the values when <see cref="Value"/> is read as a property bag:
+        /// the static type for a generic entry point, the runtime type for an <see cref="object"/>-typed one.
+        /// </summary>
+        [DynamicallyAccessedMembers(Properties)]
+        private Type? PropertySource { get; }
+
+        /// <summary>
+        /// Snapshots <paramref name="value"/> and reads properties from <typeparamref name="TArgs"/>, whose
+        /// annotation makes the trimmer keep them. An anonymous object's static type is its runtime type.
+        /// </summary>
+        public static ParameterSnapshot Of<[DynamicallyAccessedMembers(Properties)] TArgs>(TArgs value) =>
+            Of(value, typeof(TArgs));
+
+        /// <summary>Snapshots <paramref name="value"/> and reads properties from its runtime type.</summary>
+        [RequiresUnreferencedCode(TrimMessages.ObjectParameters)]
+        public static ParameterSnapshot OfRuntimeType(object? value) => Of(value, value?.GetType());
+
+        /// <summary>
+        /// The readable properties of <see cref="PropertySource"/> and their values on <see cref="Value"/>, or
+        /// null when there are none to read.
+        /// </summary>
+        public Dictionary<string, object?>? ReadProperties()
+        {
+            if (Value is null || PropertySource is null)
+                return null;
+
+            var properties = TypePropertyCache.GetReadableProperties(PropertySource);
+            if (properties.Length == 0)
+                return null;
+
+            var source = Value;
+            return properties.ToDictionary(p => p.Name, p => p.GetValue(source));
+        }
+
+        /// <summary>
+        /// The number of public properties of <see cref="PropertySource"/>, indexers included; 0 when there is no
+        /// <see cref="Value"/>.
+        /// </summary>
+        public int PublicPropertyCount()
+        {
+            if (Value is null || PropertySource is null)
+                return 0;
+
+            return TypePropertyCache.GetPublicPropertyCount(PropertySource);
+        }
+
+        private static ParameterSnapshot Of(object? value, [DynamicallyAccessedMembers(Properties)] Type? propertySource)
         {
             if (value is null or object[] or string or IDictionary<string, object>)
-                return new ParameterSnapshot(value, null);
+                return new ParameterSnapshot(value, null, propertySource);
 
             if (value is IEnumerable enumerable)
-                return new ParameterSnapshot(value, ReadItems(enumerable));
+                return new ParameterSnapshot(value, ReadItems(enumerable), propertySource);
 
-            return new ParameterSnapshot(value, null);
+            return new ParameterSnapshot(value, null, propertySource);
         }
 
         private static List<object> ReadItems(IEnumerable enumerable)

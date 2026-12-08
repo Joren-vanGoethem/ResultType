@@ -10,6 +10,6 @@ public static class CommonRuleExtensions
         return builder.AddSyncRule(
             value => value is not null,
             BuiltInValidationKeys.NotNull,
-            _ => builder.PropertyName);
+            _ => [builder.PropertyName]);
     }
 }

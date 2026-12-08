@@ -77,3 +77,16 @@ public sealed class CreateUserValidator : AbstractValidator<CreateUserRequest>
 An aborted request makes validation throw `OperationCanceledException`, and the action does not run.
 If you implement `IValidator` yourself, implement `ValidateObjectAsync(object, CancellationToken)`; the
 token-less `ValidateObjectAsync(object)` is a default interface method that calls it.
+
+## Registering validators: `AddResultValidator<T>()` or scanning
+
+`AddResultValidation(params Assembly[])` scans the given assemblies, or the calling assembly when you pass none, and registers every concrete `IValidator` it finds. `AddResultValidator<TValidator>()` registers one validator you name. Both install `ValidateModelFilter` once, so you can call `AddResultValidator<T>()` for each validator.
+
+```csharp
+builder.Services.AddResultValidator<CreateUserValidator>();
+builder.Services.AddResultValidator<UpdateUserValidator>();
+```
+
+The package is marked trim- and Native AOT-compatible. In a trimmed or AOT app, use `AddResultValidator<TValidator>()`: its type parameter tells the trimmer to keep the validator's constructors. The scan finds validators with `Assembly.GetTypes()`, which the trimmer cannot follow, so `AddResultValidation` is marked `[RequiresUnreferencedCode]` and the compiler warns at the call site. With no assemblies it falls back to `Assembly.GetCallingAssembly()`, which Native AOT can only answer while stack-trace support is on. `AddResultProblemDetails<TTranslator>()` keeps the translator's constructors the same way.
+
+`ValidateModelFilter` is an MVC action filter, and ASP.NET Core MVC does not support Native AOT, so the filter only runs in apps that use MVC on the JIT. `ResultExceptionHandler` itself is an `IExceptionHandler` and does not depend on MVC.

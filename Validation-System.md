@@ -159,6 +159,8 @@ Result.Error(UsernameInvalidKey, new { minLength = 5, username = "jsmith" });
 
 The library looks up the object's readable public properties once per type and caches that list. It still reads each value through reflection (`PropertyInfo.GetValue`) for every message, so only the property lookup is saved.
 
+This call binds to the generic `Result.Error<TArgs>(key, TArgs)` (and `ValidationMessage.Create<TArgs>`), whose type parameter tells the trimmer to keep the anonymous type's properties. It is safe in a trimmed or Native AOT app. A parameters object typed as `object` binds to the `object` overload instead, which reads the runtime type and is marked `[RequiresUnreferencedCode]`. For `Result<T>`, write `return Result.Error(key, new { ... });` (it converts implicitly) rather than `Result.Error<T>(key, new { ... })`, which takes `object`. In `AbstractValidator<T>`, `WithMessage(key, x => new { ... })` binds to the generic `WithMessage<TArgs>`. See [Trimming and Native AOT](Features-Guide.md#trimming-and-native-aot).
+
 #### 3. Named Parameters (Dictionary)
 Useful when parameters are dynamically generated.
 

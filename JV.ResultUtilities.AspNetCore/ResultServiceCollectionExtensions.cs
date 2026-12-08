@@ -1,4 +1,6 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using JV.ResultUtilities.Validation;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.DependencyInjection;
@@ -8,6 +10,10 @@ namespace JV.ResultUtilities.AspNetCore;
 
 public static class ResultServiceCollectionExtensions
 {
+    private const string ScanningMessage =
+        "Scans assemblies for IValidator types with reflection, and trimming can remove those types or their constructors. " +
+        "In a trimmed or Native AOT app, register each validator with AddResultValidator<TValidator>() instead.";
+
     /// <summary>
     /// Registers <see cref="ResultExceptionHandler"/> (with <c>AddProblemDetails()</c>) and the
     /// <see cref="KeyResultMessageTranslator"/> fallback. Pair it with <c>app.UseExceptionHandler()</c>.
@@ -27,7 +33,7 @@ public static class ResultServiceCollectionExtensions
     }
 
     /// <summary>Same as <see cref="AddResultProblemDetails(IServiceCollection, Action{ResultProblemDetailsOptions})"/>, with <typeparamref name="TTranslator"/> as the translator.</summary>
-    public static IServiceCollection AddResultProblemDetails<TTranslator>(
+    public static IServiceCollection AddResultProblemDetails<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TTranslator>(
         this IServiceCollection services,
         Action<ResultProblemDetailsOptions>? configure = null)
         where TTranslator : class, IResultMessageTranslator
@@ -40,8 +46,11 @@ public static class ResultServiceCollectionExtensions
     /// Registers every concrete <see cref="IValidator"/> in <paramref name="assemblies"/> (the calling
     /// assembly when none are given) and installs <see cref="ValidateModelFilter"/> as a global MVC
     /// filter, once. Validators are singletons: an <c>AbstractValidator&lt;T&gt;</c> is a rule set, not
-    /// request state.
+    /// request state. In a trimmed or Native AOT app use <see cref="AddResultValidator{TValidator}"/>.
     /// </summary>
+    [RequiresUnreferencedCode(ScanningMessage)]
+    // GetCallingAssembly reads the caller's stack frame; inlining this method would make it report the caller's caller.
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public static IServiceCollection AddResultValidation(this IServiceCollection services, params Assembly[] assemblies)
     {
         var scan = assemblies.Length == 0 ? [Assembly.GetCallingAssembly()] : assemblies;
@@ -57,8 +66,11 @@ public static class ResultServiceCollectionExtensions
         return services.AddValidateModelFilter();
     }
 
-    /// <summary>Registers one validator and installs the filter, for callers that prefer no scanning.</summary>
-    public static IServiceCollection AddResultValidator<TValidator>(this IServiceCollection services)
+    /// <summary>
+    /// Registers one validator and installs the filter, for callers that prefer no scanning. Safe in a trimmed
+    /// or Native AOT app: the annotation keeps <typeparamref name="TValidator"/>'s constructors.
+    /// </summary>
+    public static IServiceCollection AddResultValidator<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TValidator>(this IServiceCollection services)
         where TValidator : class, IValidator
     {
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IValidator, TValidator>());
@@ -79,6 +91,7 @@ public static class ResultServiceCollectionExtensions
         return services;
     }
 
+    [RequiresUnreferencedCode(ScanningMessage)]
     private static IEnumerable<Type> SafeTypes(Assembly assembly)
     {
         try

@@ -22,6 +22,7 @@ A practical guide to every feature in JV.ResultUtilities, with real-world exampl
 - [Validation Messages](#validation-messages)
   - [Defining Validation Keys](#defining-validation-keys)
   - [Parameter Passing](#parameter-passing)
+  - [Trimming and Native AOT](#trimming-and-native-aot)
   - [Field Names](#field-names)
   - [Key Metadata](#key-metadata)
   - [Named Parameters](#named-parameters)
@@ -462,6 +463,35 @@ ValidationMessage.Create(AllDefaultsKey); // uses all defaults
 
 For anonymous objects and other plain objects, the library looks up the type's readable properties once and caches that list per type. Reading the values still uses reflection (`PropertyInfo.GetValue`) on every message, so the cache removes the property lookup, not all reflection cost.
 
+### Trimming and Native AOT
+
+Both packages set `IsAotCompatible`, so they build with the trim and AOT analyzers and report no warnings. In your own trimmed or Native AOT app, what matters is which overload a call binds to.
+
+These calls are safe and raise no warning:
+
+```c#
+ValidationMessage.Create(key, new { max = 5 });                  // generic Create<TArgs>: keeps the anonymous type's properties
+Result.Error(key, new { max = 5 });                              // generic Error<TArgs>; converts implicitly to Result<T>
+ValidationMessage.Create(key, new object[] { 5, "Name" });       // positional
+ValidationMessage.Create(key, 5, "Name");                        // params
+ValidationMessage.Create(key, new Dictionary<string, object> { ["max"] = 5 });
+ValidationMessage.Create(key, 42);                               // single value
+Result.Error<User>(key, new object[] { id });                    // Result<T> with positional parameters
+RuleFor(x => x.Name).Must(Valid).WithMessage(key, x => new { max = 5 }); // generic WithMessage<TArgs>
+```
+
+The generic overloads take the parameters as `TArgs`, annotated with `[DynamicallyAccessedMembers(PublicProperties)]`, so the trimmer keeps the properties of the type the compiler sees. An anonymous object's static type is its runtime type, so nothing is lost. A value typed as a base class or interface is read through that static type's properties; cast it to `object` to read the runtime type, as before.
+
+These calls still read the runtime type with reflection, so they carry `[RequiresUnreferencedCode]` and the compiler warns (IL2026) in a trimmed or AOT app:
+
+- any overload whose parameters argument is typed `object`: `ValidationMessage.Create(key, (object)x)`, `Result.Error(key, (object)x)`, `ValidationKeyDefinition.ValidateParameters` / `FormatParameters` / `ResolveParameterValues(object)`, and the protected `ValidationMessage(key, object)` constructor;
+- `Result.Error<T>(key, object? parameter)`. C# cannot infer the anonymous type when you write `<T>` yourself, so there is no generic form of this call. Write `return Result.Error(key, new { id });` in a method that returns `Result<T>` instead, or pass an `object[]`;
+- `WithMessage(key, Func<T, object>)`, when the factory is typed to return `object`. A lambda that returns an anonymous object binds to the generic overload.
+
+`AbstractValidator.RuleFor` compiles its expression with `Expression.Compile()`. That raises no warning: under Native AOT the runtime interprets the expression instead of generating code, so the accessor works but runs slower than on the JIT.
+
+For ASP.NET Core registration, see the `JV.ResultUtilities.AspNetCore` README: register validators with `AddResultValidator<TValidator>()`, not the assembly-scanning `AddResultValidation()`.
+
 ### Field Names
 
 Associate a validation key with a form field for easier error mapping in UIs:
@@ -805,6 +835,8 @@ builder.Services.AddResultProblemDetails<ResxResultMessageTranslator>();  // han
 builder.Services.AddResultValidation(typeof(Program).Assembly);            // AbstractValidator<T> as a filter
 app.UseExceptionHandler();
 ```
+
+In a trimmed or Native AOT app, register each validator with `AddResultValidator<TValidator>()`. The assembly scan reflects over every type and is marked `[RequiresUnreferencedCode]`.
 
 - `WithHttpStatus(404)` on a key makes every failure carrying it a 404; `options.MapStatus(key, code)`
   does the same for keys you do not own. Mixed statuses fall back to the default (400) unless a 5xx is

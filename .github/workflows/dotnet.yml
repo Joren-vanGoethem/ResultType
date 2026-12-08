@@ -26,3 +26,8 @@ jobs:
       run: dotnet build --no-restore
     - name: Test
       run: dotnet test --no-build --verbosity normal
+    # The build step already runs the trim and AOT analyzers over both packages and AotSmokeTest. This runs
+    # the smoke checks on the JIT in about a second; the Native AOT publish stays a local step (see
+    # AotSmokeTest/AotSmokeTest.csproj) because it needs a native toolchain and takes much longer.
+    - name: Smoke test (JIT)
+      run: dotnet run --project AotSmokeTest --no-build
