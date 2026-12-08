@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+    <!--
+        Publishes a minimal API app with Native AOT, starts it on a loopback port and checks the problem bodies
+        of JV.ResultUtilities.AspNetCore over HTTP: a WithResultValidation() failure, a ToProblemResult() answer
+        and a thrown ResultException. CI publishes and runs it in the "Native AOT smoke test" step; locally:
+            dotnet publish AotWebSmokeTest -c Release -r linux-x64
+            AotWebSmokeTest/bin/Release/net11.0/linux-x64/publish/AotWebSmokeTest
+    -->
+    <PropertyGroup>
+        <OutputType>Exe</OutputType>
+        <TargetFramework>net11.0</TargetFramework>
+        <Nullable>enable</Nullable>
+        <ImplicitUsings>enable</ImplicitUsings>
+        <LangVersion>15</LangVersion>
+        <IsPackable>false</IsPackable>
+        <PublishAot>true</PublishAot>
+        <!-- Report every trim warning individually, including those in the referenced packages. -->
+        <TrimmerSingleWarn>false</TrimmerSingleWarn>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <ProjectReference Include="..\JV.ResultUtilities\JV.ResultUtilities.csproj" />
+        <ProjectReference Include="..\JV.ResultUtilities.AspNetCore\JV.ResultUtilities.AspNetCore.csproj" />
+    </ItemGroup>
+
+</Project>

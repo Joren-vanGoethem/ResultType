@@ -17,7 +17,9 @@ using ValidationMessage = JV.ResultUtilities.ValidationMessage.ValidationMessage
 /// extensions carry the structured form. <see cref="ResultExceptionHandler"/>,
 /// <see cref="ResultEndpointConventionBuilderExtensions.WithResultValidation{TBuilder}"/> and
 /// <see cref="ResultProblemHttpResult"/> all build their body here, so a thrown failure and a returned
-/// one look the same on the wire. <c>AddResultProblemDetails</c> registers it as a singleton.
+/// one carry the same body for a client that accepts JSON. <c>AddResultProblemDetails</c> registers it
+/// as a singleton. It logs under its own category; <see cref="ResultExceptionHandler"/> keeps logging
+/// under the handler's.
 /// </summary>
 public sealed class ResultProblemDetailsFactory
 {

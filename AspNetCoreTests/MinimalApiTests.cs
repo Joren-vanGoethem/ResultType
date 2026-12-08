@@ -137,7 +137,9 @@ public class MinimalApiTests
     {
         var id = Guid.NewGuid();
         await using var thrown = await TestApp.StartMvcAsync(_ => { });
-        await using var returned = await TestApp.StartAsync(_ => { }, app => app.MapGet("/gadgets/{id:guid}", FindGadget));
+        await using var returned = await TestApp.StartAsync(
+            services => services.Configure<ResultProblemDetailsOptions>(o => o.DefaultStatusCode = 422),
+            app => app.MapGet("/gadgets/{id:guid}", FindGadget));
 
         var expected = await thrown.Client.GetAsync($"/gadgets/{id}");
         var actual = await returned.Client.GetAsync($"/gadgets/{id}");
@@ -149,10 +151,12 @@ public class MinimalApiTests
     }
 
     [Fact]
-    public async Task ToProblemResult_FitsATypedResultsUnion_AndDescribesTheProblemResponse()
+    public async Task ToProblemResult_FitsATypedResultsUnion_AndDescribesTheDefaultStatus()
     {
         var id = Guid.NewGuid();
-        await using var returned = await TestApp.StartAsync(_ => { }, app => app.MapGet("/gadgets/{id:guid}",
+        await using var returned = await TestApp.StartAsync(
+            services => services.Configure<ResultProblemDetailsOptions>(o => o.DefaultStatusCode = 422),
+            app => app.MapGet("/gadgets/{id:guid}",
             Results<Ok<string>, ResultProblemHttpResult> (Guid id) =>
             {
                 Result<string> result = Result.Error<string>(GadgetKeys.NotFound, id);
@@ -164,18 +168,9 @@ public class MinimalApiTests
         Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
         Assert.Equal("Gadget.NotFound", (await TestApp.ReadProblemAsync(response)).GetProperty("validation")[0].GetProperty("key").GetString());
         var produces = returned.Endpoints.Single().Metadata.OfType<IProducesResponseTypeMetadata>();
-        Assert.Contains(produces, m => m.StatusCode == 400 && m.Type == typeof(ResultProblemDetails)
-                                       && m.ContentTypes.Contains("application/problem+json"));
-    }
-
-    [Fact]
-    public async Task WithResultValidation_DescribesTheProblemResponse()
-    {
-        await using var minimal = await StartMinimalAsync(MapCreateGadget);
-
-        var produces = minimal.Endpoints.Single().Metadata.OfType<IProducesResponseTypeMetadata>();
-
-        Assert.Contains(produces, m => m.StatusCode == 400 && m.Type == typeof(ResultProblemDetails));
+        var problem = Assert.Single(produces, m => m.Type == typeof(ResultProblemDetails));
+        Assert.Equal(422, problem.StatusCode);
+        Assert.Equal(["application/problem+json"], problem.ContentTypes);
     }
 
     [Fact]

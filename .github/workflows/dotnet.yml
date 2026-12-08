@@ -27,8 +27,12 @@ jobs:
     - name: Test
       run: dotnet test --no-build --verbosity normal
     # Native AOT-compiles AotSmokeTest (the runner image ships clang) and runs the binary, which exits 1 when
-    # trimming removed a parameter's properties. The publish treats any IL warning from either package as an error.
+    # trimming removed a parameter's properties. AotWebSmokeTest does the same for a minimal API app on a
+    # loopback port and exits 1 when a problem body has the wrong status or does not serialize. The publishes
+    # treat any IL warning from either package as an error.
     - name: Native AOT smoke test
       run: |
         dotnet publish AotSmokeTest -c Release -r linux-x64
         AotSmokeTest/bin/Release/net11.0/linux-x64/publish/AotSmokeTest
+        dotnet publish AotWebSmokeTest -c Release -r linux-x64
+        AotWebSmokeTest/bin/Release/net11.0/linux-x64/publish/AotWebSmokeTest

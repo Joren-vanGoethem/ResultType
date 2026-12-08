@@ -1,0 +1,160 @@
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using JV.ResultUtilities;
+using JV.ResultUtilities.AspNetCore;
+using JV.ResultUtilities.Extensions;
+using JV.ResultUtilities.Validation;
+using JV.ResultUtilities.ValidationMessage;
+
+// Starts a minimal API app on a loopback port, sends one request per answer path and checks status and body.
+// The process exits 1 when any check fails; under Native AOT that is what a missing JSON type looks like.
+
+var builder = WebApplication.CreateSlimBuilder(args);
+builder.WebHost.UseUrls("http://127.0.0.1:0");
+builder.Logging.SetMinimumLevel(LogLevel.None);
+builder.Services.ConfigureHttpJsonOptions(o => o.SerializerOptions.TypeInfoResolverChain.Insert(0, AppJson.Default));
+builder.Services.AddResultProblemDetails();
+builder.Services.AddResultValidator<CreateOrderValidator>();
+
+await using var app = builder.Build();
+app.UseExceptionHandler();
+Orders.Map(app);
+await app.StartAsync();
+
+using var client = new HttpClient { BaseAddress = new Uri(app.Urls.First()) };
+var failures = await Checks.RunAsync(client);
+await app.StopAsync();
+
+Console.WriteLine(failures == 0 ? "OK: every HTTP check passed" : $"FAILED: {failures} check(s)");
+return failures == 0 ? 0 : 1;
+
+internal sealed record CreateOrder(string Name, int Quantity);
+
+/// <summary>Registered in the app's JSON context, so it serializes as a parameter value.</summary>
+internal enum OrderState { Open, Shipped }
+
+/// <summary>Not in any JSON context: under Native AOT a parameter of this type cannot be written.</summary>
+internal enum Priority { Low, High }
+
+internal static class OrderKeys
+{
+    public static readonly ValidationKeyDefinition NameRequired = ValidationKeyDefinition.Create("Order.NameRequired");
+
+    public static readonly ValidationKeyDefinition QuantityTooHigh = ValidationKeyDefinition.Create("Order.QuantityTooHigh",
+        new ValidationParameter("Quantity", ParameterType.Integer));
+
+    public static readonly ValidationKeyDefinition NotFound = ValidationKeyDefinition.Create("Order.NotFound",
+        new ValidationParameter("Id", ParameterType.Guid)).WithHttpStatus(404);
+
+    // One parameter of every ParameterType the library's JSON context covers.
+    public static readonly ValidationKeyDefinition Locked = ValidationKeyDefinition.Create("Order.Locked",
+        new ValidationParameter("Count", ParameterType.Integer),
+        new ValidationParameter("Price", ParameterType.Decimal),
+        new ValidationParameter("Since", ParameterType.DateTime),
+        new ValidationParameter("At", ParameterType.TimeOnly),
+        new ValidationParameter("Until", ParameterType.DateOnly),
+        new ValidationParameter("Permanent", ParameterType.Boolean),
+        new ValidationParameter("Ref", ParameterType.Uri),
+        new ValidationParameter("For", ParameterType.TimeSpan)).WithHttpStatus(423);
+
+    public static readonly ValidationKeyDefinition InState = ValidationKeyDefinition.Create("Order.InState",
+        new ValidationParameter("State", ParameterType.Enum));
+}
+
+internal sealed class CreateOrderValidator : AbstractValidator<CreateOrder>
+{
+    public CreateOrderValidator()
+    {
+        RuleFor(x => x.Name).NotEmpty().WithMessage(OrderKeys.NameRequired);
+        RuleFor(x => x.Quantity).Must(q => q <= 10).WithMessage(OrderKeys.QuantityTooHigh, x => x.Quantity);
+    }
+}
+
+internal static class Orders
+{
+    public static readonly object?[] LockedValues =
+    [
+        42L, 9.5m, new DateTime(2026, 12, 8, 10, 0, 0, DateTimeKind.Utc), new TimeOnly(10, 30), new DateOnly(2026, 12, 31),
+        true, new Uri("https://example.com/orders/1"), TimeSpan.FromHours(2),
+    ];
+
+    public static void Map(WebApplication app)
+    {
+        app.MapPost("/orders", (CreateOrder order) => TypedResults.Ok(order.Name)).WithResultValidation();
+        app.MapGet("/orders/{id:guid}", (Guid id) => Result.Error(OrderKeys.NotFound, id).ToProblemResult());
+        app.MapGet("/orders/locked", IResult () =>
+        {
+            Result.Error(OrderKeys.Locked, LockedValues).ThrowIfFailure();
+            return TypedResults.Ok();
+        });
+        app.MapGet("/orders/state", () => Result.Error(OrderKeys.InState, OrderState.Shipped).ToProblemResult());
+        app.MapGet("/orders/priority", () => Result.Error(OrderKeys.InState, Priority.High).ToProblemResult());
+    }
+}
+
+internal static class Checks
+{
+    public static async Task<int> RunAsync(HttpClient client)
+    {
+        var failures = 0;
+        failures += await ExpectProblem(client, "WithResultValidation: invalid POST", Post("/orders", """{"name":"","quantity":12}"""),
+            400, b => Keys(b) == "Order.NameRequired,Order.QuantityTooHigh" && Errors(b) == "Name,Quantity"
+                      && Parameter(b, 1, "Quantity") == "12");
+        failures += await ExpectStatus(client, "WithResultValidation: valid POST", Post("/orders", """{"name":"Lamp","quantity":2}"""), 200);
+        failures += await ExpectProblem(client, "ToProblemResult: 404", Get($"/orders/{Guid.Empty}"),
+            404, b => Keys(b) == "Order.NotFound" && Parameter(b, 0, "Id") == "\"00000000-0000-0000-0000-000000000000\"");
+        failures += await ExpectProblem(client, "thrown ResultException: 423, every covered parameter type", Get("/orders/locked"),
+            423, b => Keys(b) == "Order.Locked" && Parameter(b, 0, "Until") == "\"2026-12-31\"" && Parameter(b, 0, "For") == "\"02:00:00\"");
+        failures += await ExpectProblem(client, "ToProblemResult: enum in the app's JSON context", Get("/orders/state"),
+            400, b => Parameter(b, 0, "State") == "1");
+        failures += await ExpectStatus(client, "ToProblemResult: enum in no JSON context answers 500", Get("/orders/priority"), 500);
+        return failures;
+    }
+
+    private static HttpRequestMessage Get(string path) => new(HttpMethod.Get, path);
+
+    private static HttpRequestMessage Post(string path, string json) =>
+        new(HttpMethod.Post, path) { Content = new StringContent(json, Encoding.UTF8, "application/json") };
+
+    private static async Task<int> ExpectStatus(HttpClient client, string label, HttpRequestMessage request, int status)
+    {
+        using var response = await client.SendAsync(request);
+        return Report(label, (int)response.StatusCode == status, $"{(int)response.StatusCode} (expected {status})");
+    }
+
+    private static async Task<int> ExpectProblem(
+        HttpClient client, string label, HttpRequestMessage request, int status, Func<JsonElement, bool> bodyMatches)
+    {
+        using var response = await client.SendAsync(request);
+        var text = await response.Content.ReadAsStringAsync();
+        var contentType = response.Content.Headers.ContentType?.MediaType;
+        var passed = (int)response.StatusCode == status && contentType == "application/problem+json" && BodyMatches(text, bodyMatches);
+        return Report(label, passed, $"{(int)response.StatusCode} {contentType} {text}");
+    }
+
+    private static bool BodyMatches(string text, Func<JsonElement, bool> bodyMatches)
+    {
+        using var document = JsonDocument.Parse(text);
+        return document.RootElement.GetProperty("status").GetInt32() > 0 && bodyMatches(document.RootElement);
+    }
+
+    private static int Report(string label, bool passed, string detail)
+    {
+        Console.WriteLine($"{(passed ? "PASS" : "FAIL")} {label}: {detail}");
+        return passed ? 0 : 1;
+    }
+
+    private static string Keys(JsonElement body) =>
+        string.Join(",", body.GetProperty("validation").EnumerateArray().Select(e => e.GetProperty("key").GetString()));
+
+    private static string Errors(JsonElement body) =>
+        string.Join(",", body.GetProperty("errors").EnumerateObject().Select(p => p.Name));
+
+    private static string Parameter(JsonElement body, int entry, string name) =>
+        body.GetProperty("validation")[entry].GetProperty("parameters").GetProperty(name).GetRawText();
+}
+
+[JsonSerializable(typeof(CreateOrder))]
+[JsonSerializable(typeof(OrderState))]
+internal sealed partial class AppJson : JsonSerializerContext;

@@ -9,16 +9,21 @@ namespace JV.ResultUtilities.AspNetCore;
 
 /// <summary>
 /// An <see cref="IResult"/> that answers a failed <see cref="ResultType"/> with the problem body
-/// <see cref="ResultExceptionHandler"/> writes for the same failure, without throwing. The body comes from
+/// <see cref="ResultExceptionHandler"/> builds for the same failure, without throwing. The body comes from
 /// <see cref="ResultProblemDetailsFactory"/> and is written through <see cref="IProblemDetailsService"/>,
 /// so <c>AddResultProblemDetails</c> must be registered. Create it with
 /// <see cref="ResultHttpResultExtensions.ToProblemResult"/>; use the type in a <c>Results&lt;…&gt;</c>
 /// union to document the response in OpenAPI.
+/// <para>
+/// Three things differ from the thrown path: the rejection is logged under the
+/// <see cref="ResultProblemDetailsFactory"/> category, <see cref="ProblemDetailsContext.Exception"/> is
+/// <c>null</c> for <c>CustomizeProblemDetails</c> and problem-details writers, and when no writer accepts
+/// the request's <c>Accept</c> header the body is still written as JSON, where the exception handler
+/// declines and leaves the framework's 500 answer.
+/// </para>
 /// </summary>
 public sealed class ResultProblemHttpResult : IResult, IContentTypeHttpResult, IEndpointMetadataProvider
 {
-    private const string ProblemContentType = "application/problem+json";
-
     internal ResultProblemHttpResult(ResultType failure)
     {
         Failure = failure;
@@ -28,7 +33,7 @@ public sealed class ResultProblemHttpResult : IResult, IContentTypeHttpResult, I
     public ResultType Failure { get; }
 
     /// <summary>Always <c>application/problem+json</c>.</summary>
-    public string ContentType => ProblemContentType;
+    public string ContentType => ResultProblemResponseMetadata.ContentType;
 
     /// <summary>
     /// Builds the body for the current request, then writes it the way <see cref="ProblemHttpResult"/>
@@ -45,16 +50,14 @@ public sealed class ResultProblemHttpResult : IResult, IContentTypeHttpResult, I
     }
 
     /// <summary>
-    /// Describes the response as a <see cref="ResultProblemDetails"/> with the default status, 400. A key
-    /// that declares its own status (<c>WithHttpStatus(404)</c>) still answers with that status; add a
-    /// <c>ProducesProblem</c> for it when the document should list it.
+    /// Describes the response as a <see cref="ResultProblemDetails"/> with
+    /// <see cref="ResultProblemDetailsOptions.DefaultStatusCode"/>. A key that declares its own status
+    /// (<c>WithHttpStatus(404)</c>) still answers with that status; add <c>.ProducesProblem(404)</c> to
+    /// the endpoint when the document should list it.
     /// </summary>
     public static void PopulateMetadata(MethodInfo method, EndpointBuilder builder)
     {
         ArgumentNullException.ThrowIfNull(builder);
-        builder.Metadata.Add(CreateResponseMetadata());
+        builder.Metadata.Add(ResultProblemResponseMetadata.Create(builder.ApplicationServices));
     }
-
-    internal static ProducesResponseTypeMetadata CreateResponseMetadata()
-        => new(StatusCodes.Status400BadRequest, typeof(ResultProblemDetails), [ProblemContentType]);
 }
