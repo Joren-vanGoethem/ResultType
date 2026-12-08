@@ -21,6 +21,11 @@
     </PropertyGroup>
 
     <ItemGroup>
+        <!-- Lets the tests read TypePropertyCache's miss counter without making it public. -->
+        <InternalsVisibleTo Include="ResultTests" />
+    </ItemGroup>
+
+    <ItemGroup>
         <None Include="../README.md" Pack="true" PackagePath="\" />
         <None Include="icon.png" Pack="true" PackagePath="\" />
     </ItemGroup>
