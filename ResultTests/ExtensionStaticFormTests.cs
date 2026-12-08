@@ -18,15 +18,21 @@ public class ExtensionStaticFormTests
     private static readonly ValidationKeyDefinition NotFound =
         ValidationKeyDefinition.Create("Item.NotFound").WithHttpStatusCode(HttpStatusCode.NotFound);
 
-    private static readonly Type[] ExtensionClasses =
-    [
-        typeof(AsyncResultExtensions),
-        typeof(ResultCollectionExtensions),
-        typeof(ResultExtensions),
-        typeof(ResultTransformationExtensions),
-        typeof(HttpStatusCodeExtensions),
-        typeof(TranslationKeyBuilderExtensions),
-    ];
+    // Every public static class in the library that declares extension members, so a new one is checked too.
+    private static readonly Type[] ExtensionClasses = typeof(Result).Assembly.GetExportedTypes()
+        .Where(t => t is { IsAbstract: true, IsSealed: true } && t.IsDefined(typeof(ExtensionAttribute), false))
+        .ToArray();
+
+    [Fact]
+    public void ExtensionClasses_AreDiscovered()
+    {
+        Assert.Contains(typeof(AsyncResultExtensions), ExtensionClasses);
+        Assert.Contains(typeof(ResultCollectionExtensions), ExtensionClasses);
+        Assert.Contains(typeof(ResultExtensions), ExtensionClasses);
+        Assert.Contains(typeof(ResultTransformationExtensions), ExtensionClasses);
+        Assert.Contains(typeof(HttpStatusCodeExtensions), ExtensionClasses);
+        Assert.Contains(typeof(TranslationKeyBuilderExtensions), ExtensionClasses);
+    }
 
     [Fact]
     public void ResultExtensions_StaticForm()
