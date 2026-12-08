@@ -239,6 +239,12 @@ Result<User> user = GetUser(userId)
 
 **Use MergeResults when:** you have independent validations or operations that should all run and you want a combined error report.
 
+Every `MergeResults` overload keeps the input order: messages appear in the order of the results, and the
+merged value lists successful values in that order. A merged typed result fails when any input failed, and
+then carries only the failures' messages. Merging reads the source once and builds a single result, so the
+cost grows linearly with the number of inputs. Merging 10,000 failed results is as cheap as copying 10,000
+messages. The async overloads await the tasks one at a time, in order.
+
 ---
 
 ## Collection Operations
