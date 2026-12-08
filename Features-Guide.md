@@ -22,6 +22,7 @@ A practical guide to every feature in JV.ResultUtilities, with real-world exampl
 - [Validation Messages](#validation-messages)
   - [Defining Validation Keys](#defining-validation-keys)
   - [Parameter Passing](#parameter-passing)
+  - [Trimming and Native AOT](#trimming-and-native-aot)
   - [Field Names](#field-names)
   - [Key Metadata](#key-metadata)
   - [Named Parameters](#named-parameters)
@@ -59,6 +60,7 @@ Result error = Result.Error(NotFoundKey, "user-123");
 
 // Failure — typed, for when your return type is Result<T>
 Result<User> typedError = Result.Error<User>(NotFoundKey, "user-123");
+Result<User> trimSafe = Result<User>.Error(NotFoundKey, "user-123"); // same failure; no trim warning in an AOT app
 
 // Failure — from an existing validation message
 var message = ValidationMessage.Create(NotFoundKey, "user-123");
@@ -462,6 +464,48 @@ ValidationMessage.Create(AllDefaultsKey); // uses all defaults
 
 For anonymous objects and other plain objects, the library looks up the type's readable properties once and caches that list per type. Reading the values still uses reflection (`PropertyInfo.GetValue`) on every message, so the cache removes the property lookup, not all reflection cost.
 
+### Trimming and Native AOT
+
+Both packages set `IsAotCompatible`, so they build with the trim and AOT analyzers and report no warnings. In your own trimmed or Native AOT app, what matters is which overload a call binds to.
+
+These calls are safe and raise no warning:
+
+```c#
+ValidationMessage.Create(key, new { max = 5 });                  // generic Create<TArgs>: keeps the anonymous type's properties
+ValidationMessage.Create(key, new object[] { 5, "Name" });       // positional
+ValidationMessage.Create(key, 5, "Name");                        // params
+ValidationMessage.Create(key, new Dictionary<string, object> { ["max"] = 5 });
+ValidationMessage.Create(key, 42);                               // single value
+ValidationMessage.Create(key, null);                             // binds the object?[] overload: defaults
+Result.Error(key, new { max = 5 });                              // generic Error<TArgs>; converts implicitly to Result<T>
+Result<User>.Error(NotFound, id);                                // typed failure, single value: generic Error<TArgs>
+Result<User>.Error(NotFound, new { id });                        // typed failure, anonymous object
+Result.Error<User>(key, new object[] { id });                    // typed failure, positional
+RuleFor(x => x.Name).Must(Valid).WithMessage(key, x => new { max = 5 }); // generic WithMessage<TArgs>
+```
+
+For a typed failure in an AOT app, write `Result<User>.Error(key, value)`. `Result.Error<User>(key, value)` takes the value as `object`, because C# cannot infer a second type argument once you write `<User>` yourself, so it warns even for a single `Guid` or `string`.
+
+The generic overloads take the parameters as `TArgs`, annotated with `[DynamicallyAccessedMembers(PublicProperties)]`, so the trimmer keeps the public properties of the type the compiler sees. An anonymous object's static type is its runtime type, so nothing is lost. When the static type is not the runtime type, the generic overloads read the static type's properties, and three call shapes behave differently from 11.0:
+
+1. **A variable typed as a base class or interface holding a derived instance.** `BaseArgs args = new DerivedArgs { ... }; ValidationMessage.Create(key, args);` reads only the properties `BaseArgs` declares. Cast it to `object` (`ValidationMessage.Create(key, (object)args)`) to read the runtime type, which warns in a trimmed app.
+2. **A generic pass-through whose type argument is `object`.** In a helper such as `ValidationMessage Wrap<T>(ValidationKeyDefinition key, T x) => ValidationMessage.Create(key, x);`, called with an `object` variable, `T` is `object`, which has no properties. A cast at the call site does not help, because `T` is still `object` inside the helper. Call the object-typed overload explicitly inside a non-generic helper, `ValidationMessage.Create(key, (object?)x)`, or annotate the helper's own type parameter with `[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicProperties)]` and call it with the concrete type.
+3. **A variable typed as an interface that inherits another interface.** `Type.GetProperties()` on an interface does not return the members of the interfaces it inherits, so for `ILimitArgs : IMaxArgs` only `ILimitArgs`'s own properties are read. Pass the concrete type, or cast to `object`.
+
+In all three cases the `ArgumentException` names the static type it read and the runtime type it got, and points to the object-typed overload.
+
+These calls still read the runtime type with reflection, so they carry `[RequiresUnreferencedCode]` and the compiler warns (IL2026) in a trimmed or AOT app:
+
+- any overload whose parameters argument is typed `object`: `ValidationMessage.Create(key, (object)x)`, `Result.Error(key, (object)x)`, the protected `ValidationMessage(key, object)` constructor, and `ValidationKeyDefinition.ValidateParameters` / `FormatParameters` / `ResolveParameterValues(object)`. A `null` literal passed to one of the three `ValidationKeyDefinition` methods binds the `object` overload and warns; pass `(object?[]?)null` to stay on the safe path;
+- `Result.Error<T>(key, object? parameter)`. Use `Result<T>.Error(key, value)` instead, or pass an `object[]`;
+- `WithMessage(key, Func<T, object>)`, when the factory is typed to return `object`. A lambda that returns the anonymous object without casting it to `object` binds to the generic overload.
+
+A subclass of `ValidationMessage` that passes positional values or `null` binds to the protected `ValidationMessage(key, object?[]?)` constructor, which raises no warning.
+
+`AbstractValidator.RuleFor` compiles its expression with `Expression.Compile()`. That raises no warning: under Native AOT the runtime interprets the expression instead of generating code, so the accessor works but runs slower than on the JIT.
+
+For ASP.NET Core registration, see the `JV.ResultUtilities.AspNetCore` README: register validators with `AddResultValidator<TValidator>()`. Under Native AOT the assembly-scanning `AddResultValidation()` registers no validators.
+
 ### Field Names
 
 Associate a validation key with a form field for easier error mapping in UIs:
@@ -805,6 +849,8 @@ builder.Services.AddResultProblemDetails<ResxResultMessageTranslator>();  // han
 builder.Services.AddResultValidation(typeof(Program).Assembly);            // AbstractValidator<T> as a filter
 app.UseExceptionHandler();
 ```
+
+In a trimmed or Native AOT app, register each validator with `AddResultValidator<TValidator>()`. The assembly scan reflects over every type and is marked `[RequiresUnreferencedCode]`.
 
 - `WithHttpStatus(404)` on a key makes every failure carrying it a 404; `options.MapStatus(key, code)`
   does the same for keys you do not own. Mixed statuses fall back to the default (400) unless a 5xx is

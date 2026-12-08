@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+    <!--
+        Publishes both packages with Native AOT and checks, at run time, that parameters passed as anonymous
+        objects survive trimming. CI publishes and runs it in the "Native AOT smoke test" step; locally:
+            dotnet publish AotSmokeTest -c Release -r linux-x64
+            AotSmokeTest/bin/Release/net11.0/linux-x64/publish/AotSmokeTest
+    -->
+    <PropertyGroup>
+        <OutputType>Exe</OutputType>
+        <TargetFramework>net11.0</TargetFramework>
+        <Nullable>enable</Nullable>
+        <ImplicitUsings>enable</ImplicitUsings>
+        <LangVersion>15</LangVersion>
+        <IsPackable>false</IsPackable>
+        <PublishAot>true</PublishAot>
+        <!-- Report every trim warning individually, including those in the referenced packages. -->
+        <TrimmerSingleWarn>false</TrimmerSingleWarn>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <ProjectReference Include="..\JV.ResultUtilities\JV.ResultUtilities.csproj" />
+        <ProjectReference Include="..\JV.ResultUtilities.AspNetCore\JV.ResultUtilities.AspNetCore.csproj" />
+    </ItemGroup>
+
+</Project>

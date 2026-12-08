@@ -77,3 +77,18 @@ public sealed class CreateUserValidator : AbstractValidator<CreateUserRequest>
 An aborted request makes validation throw `OperationCanceledException`, and the action does not run.
 If you implement `IValidator` yourself, implement `ValidateObjectAsync(object, CancellationToken)`; the
 token-less `ValidateObjectAsync(object)` is a default interface method that calls it.
+
+## Registering validators: `AddResultValidator<T>()` or scanning
+
+`AddResultValidation(params Assembly[])` scans the given assemblies, or the calling assembly when you pass none, and registers every concrete `IValidator` it finds. `AddResultValidator<TValidator>()` registers one validator you name. Both install `ValidateModelFilter` once, so you can call `AddResultValidator<T>()` for each validator.
+
+```csharp
+builder.Services.AddResultValidator<CreateUserValidator>();
+builder.Services.AddResultValidator<UpdateUserValidator>();
+```
+
+The package is marked trim- and Native AOT-compatible. In a trimmed or AOT app, use `AddResultValidator<TValidator>()`: its type parameter tells the trimmer to keep the validator's constructors. `AddResultProblemDetails<TTranslator>()` keeps the translator's constructors the same way.
+
+Do not rely on scanning under Native AOT. `AddResultValidation` finds validators with `Assembly.GetTypes()`, which the trimmer cannot follow, so it is marked `[RequiresUnreferencedCode]` and the compiler warns (IL2026) at the call site. In a Native AOT binary the scan registers **no validators** and throws no exception, with or without an explicit assembly, unless something else in the app references the validator type. With no assemblies it falls back to `Assembly.GetCallingAssembly()`, which throws `NotSupportedException` when the app publishes with `StackTraceSupport=false`. Register every validator with `AddResultValidator<TValidator>()` instead.
+
+`ValidateModelFilter` is an MVC action filter, and ASP.NET Core MVC does not support Native AOT, so the filter only runs in apps that use MVC on the JIT. `ResultExceptionHandler` itself is an `IExceptionHandler` and does not depend on MVC.

@@ -1,4 +1,5 @@
 using System;
+using System.Diagnostics.CodeAnalysis;
 using System.Threading;
 using System.Threading.Tasks;
 using JV.ResultUtilities.ValidationMessage;
@@ -27,9 +28,9 @@ public class RuleBuilder<T, TProperty>
     internal RuleBuilder<T, TProperty> AddSyncRule(
         Func<TProperty, bool> predicate,
         ValidationKeyDefinition defaultKey,
-        Func<T, object?>? defaultParametersFactory)
+        Func<T, object?[]> defaultParameters)
     {
-        var config = StartRule(defaultKey, defaultParametersFactory);
+        var config = StartRule(defaultKey, defaultParameters);
         _pipeline.AddRule(instance =>
         {
             if (predicate(_accessor(instance)))
@@ -48,9 +49,9 @@ public class RuleBuilder<T, TProperty>
     internal RuleBuilder<T, TProperty> AddAsyncRule(
         Func<TProperty, CancellationToken, Task<bool>> predicate,
         ValidationKeyDefinition defaultKey,
-        Func<T, object?>? defaultParametersFactory)
+        Func<T, object?[]> defaultParameters)
     {
-        var config = StartRule(defaultKey, defaultParametersFactory);
+        var config = StartRule(defaultKey, defaultParameters);
         _pipeline.AddRule(async (instance, cancellationToken) =>
         {
             if (await predicate(_accessor(instance), cancellationToken))
@@ -62,9 +63,11 @@ public class RuleBuilder<T, TProperty>
         return this;
     }
 
-    private RuleConfig StartRule(ValidationKeyDefinition defaultKey, Func<T, object?>? defaultParametersFactory)
+    private RuleConfig StartRule(ValidationKeyDefinition defaultKey, Func<T, object?[]> defaultParameters)
     {
-        _lastRuleConfig = new RuleConfig(defaultKey.WithFieldName(PropertyName), defaultParametersFactory);
+        _lastRuleConfig = new RuleConfig(
+            defaultKey.WithFieldName(PropertyName),
+            instance => ParameterSnapshot.Of(defaultParameters(instance)));
         return _lastRuleConfig;
     }
 
@@ -73,7 +76,7 @@ public class RuleBuilder<T, TProperty>
     /// </summary>
     public RuleBuilder<T, TProperty> Must(Func<TProperty, bool> predicate)
     {
-        return AddSyncRule(predicate, BuiltInValidationKeys.Predicate, _ => PropertyName);
+        return AddSyncRule(predicate, BuiltInValidationKeys.Predicate, _ => [PropertyName]);
     }
 
     /// <summary>
@@ -91,7 +94,7 @@ public class RuleBuilder<T, TProperty>
     /// </summary>
     public RuleBuilder<T, TProperty> MustAsync(Func<TProperty, CancellationToken, Task<bool>> predicate)
     {
-        return AddAsyncRule(predicate, BuiltInValidationKeys.Predicate, _ => PropertyName);
+        return AddAsyncRule(predicate, BuiltInValidationKeys.Predicate, _ => [PropertyName]);
     }
 
     /// <summary>
@@ -100,40 +103,59 @@ public class RuleBuilder<T, TProperty>
     /// </summary>
     public RuleBuilder<T, TProperty> WithMessage(ValidationKeyDefinition key)
     {
-        if (_lastRuleConfig is null)
-            throw new InvalidOperationException("WithMessage must be called after a rule method.");
-
-        _lastRuleConfig.Key = key.WithFieldName(PropertyName);
-        _lastRuleConfig.ParametersFactory = null;
-        return this;
+        return OverrideLastRule(key, null);
     }
 
     /// <summary>
     /// Overrides the ValidationKeyDefinition and parameters for the most recently added rule.
     /// The parametersFactory receives the validated instance and should return an object
     /// matching the custom key's parameter definition (anonymous object, object[], or single value).
+    /// A lambda that returns an anonymous object binds to <see cref="WithMessage{TArgs}"/> instead; this
+    /// overload is what a factory typed to return <see cref="object"/> binds to.
     /// </summary>
+    [RequiresUnreferencedCode(TrimAnnotations.ObjectParametersFactory)]
     public RuleBuilder<T, TProperty> WithMessage(ValidationKeyDefinition key, Func<T, object> parametersFactory)
+    {
+        Func<T, ParameterSnapshot>? snapshots = parametersFactory is null
+            ? null
+            : instance => ParameterSnapshot.OfRuntimeType(parametersFactory(instance));
+        return OverrideLastRule(key, snapshots);
+    }
+
+    /// <summary>
+    /// Overrides the ValidationKeyDefinition and parameters for the most recently added rule, with a factory
+    /// whose return type is known: <c>WithMessage(key, x => new { max = x.Limit })</c>. The properties are read
+    /// from <typeparamref name="TArgs"/>, which the trimmer keeps, so the rule is safe in a trimmed or Native AOT app.
+    /// </summary>
+    public RuleBuilder<T, TProperty> WithMessage<[DynamicallyAccessedMembers(TrimAnnotations.ParameterProperties)] TArgs>(
+        ValidationKeyDefinition key, Func<T, TArgs> parametersFactory)
+    {
+        ArgumentNullException.ThrowIfNull(parametersFactory);
+        return OverrideLastRule(key, instance => ParameterSnapshot.Of(parametersFactory(instance)));
+    }
+
+    private RuleBuilder<T, TProperty> OverrideLastRule(ValidationKeyDefinition key, Func<T, ParameterSnapshot>? snapshots)
     {
         if (_lastRuleConfig is null)
             throw new InvalidOperationException("WithMessage must be called after a rule method.");
 
         _lastRuleConfig.Key = key.WithFieldName(PropertyName);
-        _lastRuleConfig.ParametersFactory = parametersFactory;
+        _lastRuleConfig.ParametersFactory = snapshots;
         return this;
     }
 
-    private sealed class RuleConfig(ValidationKeyDefinition key, Func<T, object?>? parametersFactory)
+    private sealed class RuleConfig(ValidationKeyDefinition key, Func<T, ParameterSnapshot>? parametersFactory)
     {
         public ValidationKeyDefinition Key { get; set; } = key;
-        public Func<T, object?>? ParametersFactory { get; set; } = parametersFactory;
+        public Func<T, ParameterSnapshot>? ParametersFactory { get; set; } = parametersFactory;
 
         public Result ToFailure(T instance)
         {
-            var parameters = ParametersFactory?.Invoke(instance);
-            return parameters is not null
-                ? Result.Error(Key, parameters)
-                : Result.Error(Key);
+            var snapshot = ParametersFactory?.Invoke(instance);
+            if (snapshot is not { Value: not null } parameters)
+                return Result.Error(Key);
+
+            return Result.Error(ValidationMessage.ValidationMessage.FromSnapshot(Key, parameters));
         }
     }
 }

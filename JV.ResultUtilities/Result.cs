@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Threading.Tasks;
 using JV.ResultUtilities.ValidationMessage;
 using JV.ResultUtilities.Extensions;
@@ -42,6 +44,27 @@ namespace JV.ResultUtilities
 
         public static Result<TValue> Create(TValue value, IEnumerable<ValidationMessage.ValidationMessage> validationMessages)
             => new Result<TValue>(value, validationMessages);
+
+        /// <summary>Creates a failed result with <paramref name="validationKey"/> and no parameters.</summary>
+        public static Result<TValue> Error(ValidationKeyDefinition validationKey)
+            => Failure(ValidationMessage.ValidationMessage.Create(validationKey));
+
+        /// <summary>Creates a failed result from positional parameters. Safe in a trimmed or Native AOT app.</summary>
+        public static Result<TValue> Error(ValidationKeyDefinition validationKey, params object?[]? parameters)
+            => Failure(ValidationMessage.ValidationMessage.Create(validationKey, parameters));
+
+        /// <summary>
+        /// Creates a failed result from parameters whose static type is known: a single value, an anonymous
+        /// object, a dictionary. <c>Result&lt;User&gt;.Error(NotFound, id)</c> infers <typeparamref name="TArgs"/>,
+        /// which <c>Result.Error&lt;User&gt;(NotFound, id)</c> cannot, so this is the trim-safe spelling of that call;
+        /// see <see cref="ValidationMessage.ValidationMessage.Create{TArgs}"/>.
+        /// </summary>
+        public static Result<TValue> Error<[DynamicallyAccessedMembers(TrimAnnotations.ParameterProperties)] TArgs>(
+            ValidationKeyDefinition validationKey, TArgs parameters)
+            => Failure(ValidationMessage.ValidationMessage.Create(validationKey, parameters));
+
+        private static Result<TValue> Failure(ValidationMessage.ValidationMessage message)
+            => new(default!, [message]);
 
         public Result<TValue> Merge(params Result[] results)
         {
@@ -135,8 +158,23 @@ namespace JV.ResultUtilities
         public static Result Error(ValidationKeyDefinition validationKey, object?[]? parameters)
             => new(ValidationMessage.ValidationMessage.Create(validationKey, parameters));
 
+        /// <summary>
+        /// Creates a failed Result from a parameter typed as <see cref="object"/>. A call with an anonymous object
+        /// binds to <see cref="Error{TArgs}(ValidationKeyDefinition, TArgs)"/> instead.
+        /// </summary>
+        [RequiresUnreferencedCode(TrimAnnotations.ObjectParameters)]
         public static Result Error(ValidationKeyDefinition validationKey, object? parameter)
             => new(ValidationMessage.ValidationMessage.Create(validationKey, parameter));
+
+        /// <summary>
+        /// Creates a failed Result from parameters whose static type is known, such as an anonymous object.
+        /// Safe in a trimmed or Native AOT app; see <see cref="ValidationMessage.ValidationMessage.Create{TArgs}"/>.
+        /// The result converts implicitly to <see cref="Result{TValue}"/>, so <c>return Result.Error(key, new { id });</c>
+        /// works in a method that returns <c>Result&lt;User&gt;</c>.
+        /// </summary>
+        public static Result Error<[DynamicallyAccessedMembers(TrimAnnotations.ParameterProperties)] TArgs>(
+            ValidationKeyDefinition validationKey, TArgs parameters)
+            => new(ValidationMessage.ValidationMessage.Create(validationKey, parameters));
 
         public static Result Error(ValidationKeyDefinition validationKey)
             => new(ValidationMessage.ValidationMessage.Create(validationKey));
@@ -176,12 +214,17 @@ namespace JV.ResultUtilities
         /// <summary>
         /// Creates a failed Result&lt;T&gt; with the specified validation key and a single parameter.
         /// </summary>
+        // Priority 1 on both two-argument Error<T> overloads: with an explicit type argument, Error<string>(key, "x")
+        // would otherwise bind to Error<TArgs>(key, TArgs) and return Result instead of Result<string>.
+        [OverloadResolutionPriority(1)]
+        [RequiresUnreferencedCode(TrimAnnotations.TypedResultObjectParameter)]
         public static Result<T> Error<T>(ValidationKeyDefinition validationKey, object? parameter)
             => Create<T>(default!, new[] { ValidationMessage.ValidationMessage.Create(validationKey, parameter) });
 
         /// <summary>
         /// Creates a failed Result&lt;T&gt; with the specified validation key and parameters.
         /// </summary>
+        [OverloadResolutionPriority(1)]
         public static Result<T> Error<T>(ValidationKeyDefinition validationKey, object?[]? parameters)
             => Create<T>(default!, new[] { ValidationMessage.ValidationMessage.Create(validationKey, parameters) });
 

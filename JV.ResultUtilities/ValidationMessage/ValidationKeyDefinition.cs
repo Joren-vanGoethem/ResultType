@@ -1,7 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 using System.Linq;
-using System.Reflection;
 
 namespace JV.ResultUtilities.ValidationMessage
 {
@@ -100,10 +100,23 @@ namespace JV.ResultUtilities.ValidationMessage
             return new ValidationKeyDefinition(key, key, parameters);
         }
 
-        public bool ValidateParameters(object? parameters) => ValidateSnapshot(ParameterSnapshot.Of(parameters));
+        /// <summary>
+        /// True when <paramref name="parameters"/> — positional array, single value, dictionary, anonymous object
+        /// or other enumerable — fills every declared parameter with a valid value.
+        /// </summary>
+        [RequiresUnreferencedCode(TrimAnnotations.ObjectParameters)]
+        public bool ValidateParameters(object? parameters) => ValidateSnapshot(ParameterSnapshot.OfRuntimeType(parameters));
 
         /// <summary>
-        /// <see cref="ValidateParameters"/> on parameters whose enumerable items were already read once, so a
+        /// <see cref="ValidateParameters(object)"/> for a value whose static type is known. An anonymous object's
+        /// properties are read from <typeparamref name="TArgs"/>, which the trimmer keeps, so the call is safe in
+        /// a trimmed or Native AOT app. A value typed as a base class is read through that base class's properties.
+        /// </summary>
+        public bool ValidateParameters<[DynamicallyAccessedMembers(TrimAnnotations.ParameterProperties)] TArgs>(TArgs parameters) =>
+            ValidateSnapshot(ParameterSnapshot.Of(parameters));
+
+        /// <summary>
+        /// <see cref="ValidateParameters(object)"/> on parameters whose enumerable items were already read once, so a
         /// caller that validates and then resolves does not enumerate a one-shot sequence twice.
         /// </summary>
         internal bool ValidateSnapshot(ParameterSnapshot snapshot)
@@ -125,7 +138,7 @@ namespace JV.ResultUtilities.ValidationMessage
             if (snapshot.Items is { } items && items.Count == Parameters.Count)
                 return ValidatePositional(items);
 
-            return ValidateSingleValueOrProperties(parameters);
+            return ValidateSingleValueOrProperties(snapshot);
         }
 
         private bool ValidatePositional(IReadOnlyList<object> values)
@@ -170,8 +183,9 @@ namespace JV.ResultUtilities.ValidationMessage
             return parameter.ValidateValue(value);
         }
 
-        private bool ValidateSingleValueOrProperties(object parameters)
+        private bool ValidateSingleValueOrProperties(ParameterSnapshot snapshot)
         {
+            var parameters = snapshot.Value!;
             // Single-value check — must come before anonymous object check because primitive types
             // like decimal, Guid, DateTime etc. have reflection properties that would falsely match
             // the anonymous object branch
@@ -179,9 +193,8 @@ namespace JV.ResultUtilities.ValidationMessage
                 return true;
 
             // Support anonymous objects
-            var properties = TypePropertyCache.GetReadableProperties(parameters.GetType());
-            if (properties.Length > 0)
-                return ValidateNamed(ReadPropertyValues(properties, parameters));
+            if (snapshot.ReadProperties() is { } properties)
+                return ValidateNamed(properties);
 
             // Final fallback: if there's only one parameter, maybe the 'parameters' object IS the value
             if (HasSingleTargetParameter())
@@ -190,9 +203,23 @@ namespace JV.ResultUtilities.ValidationMessage
             return false;
         }
 
-        public string[] FormatParameters(object? parameters)
+        /// <summary>
+        /// Resolves <paramref name="parameters"/> like <see cref="ResolveParameterValues(object)"/> and formats each
+        /// value with the invariant culture.
+        /// </summary>
+        [RequiresUnreferencedCode(TrimAnnotations.ObjectParameters)]
+        public string[] FormatParameters(object? parameters) => FormatSnapshot(ParameterSnapshot.OfRuntimeType(parameters));
+
+        /// <summary>
+        /// <see cref="FormatParameters(object)"/> for a value whose static type is known; safe in a trimmed or
+        /// Native AOT app (see <see cref="ValidateParameters{TArgs}"/>).
+        /// </summary>
+        public string[] FormatParameters<[DynamicallyAccessedMembers(TrimAnnotations.ParameterProperties)] TArgs>(TArgs parameters) =>
+            FormatSnapshot(ParameterSnapshot.Of(parameters));
+
+        private string[] FormatSnapshot(ParameterSnapshot snapshot)
         {
-            var values = ResolveParameterValues(parameters);
+            var values = ResolveSnapshot(snapshot);
             var result = new string[values.Length];
             for (int i = 0; i < values.Length; i++)
             {
@@ -206,19 +233,39 @@ namespace JV.ResultUtilities.ValidationMessage
         /// Resolves the caller-supplied <paramref name="parameters"/> — positional array, single value,
         /// dictionary, anonymous object or other enumerable — into one raw value per declared
         /// <see cref="Parameters"/> entry, in declaration order, with defaults applied. This is the untyped
-        /// counterpart of <see cref="FormatParameters"/>; the two always agree on which value fills which slot.
+        /// counterpart of <see cref="FormatParameters(object)"/>; the two always agree on which value fills which slot.
         /// </summary>
-        public object?[] ResolveParameterValues(object? parameters)
+        [RequiresUnreferencedCode(TrimAnnotations.ObjectParameters)]
+        public object?[] ResolveParameterValues(object? parameters) => ResolveSnapshot(ParameterSnapshot.OfRuntimeType(parameters));
+
+        /// <summary>
+        /// <see cref="ResolveParameterValues(object)"/> for a value whose static type is known; safe in a trimmed
+        /// or Native AOT app (see <see cref="ValidateParameters{TArgs}"/>).
+        /// </summary>
+        public object?[] ResolveParameterValues<[DynamicallyAccessedMembers(TrimAnnotations.ParameterProperties)] TArgs>(TArgs parameters) =>
+            ResolveSnapshot(ParameterSnapshot.Of(parameters));
+
+        private object?[] ResolveSnapshot(ParameterSnapshot snapshot)
         {
-            var snapshot = ParameterSnapshot.Of(parameters);
             if (!ValidateSnapshot(snapshot))
-                throw new ArgumentException("Parameters do not match the required definition", nameof(parameters));
+                // Named after the public methods' argument, which is what the caller passed.
+                throw new ArgumentException(MismatchMessage(snapshot), "parameters");
 
             return ResolveValidatedSnapshot(snapshot);
         }
 
+        private static string MismatchMessage(ParameterSnapshot snapshot)
+        {
+            const string mismatch = "Parameters do not match the required definition";
+            var hint = snapshot.StaticTypeHint();
+            if (hint.Length == 0)
+                return mismatch;
+
+            return mismatch + "." + hint;
+        }
+
         /// <summary>
-        /// <see cref="ResolveParameterValues"/> without its <see cref="ValidateParameters"/> call, for a caller
+        /// <see cref="ResolveParameterValues(object)"/> without its <see cref="ValidateParameters(object)"/> call, for a caller
         /// that has just validated <paramref name="snapshot"/> with <see cref="ValidateSnapshot"/> and must not
         /// pay for it twice.
         /// </summary>
@@ -259,11 +306,11 @@ namespace JV.ResultUtilities.ValidationMessage
 
             if (snapshot.Items is { } items)
             {
-                FillFromEnumerable(parameters, items, result);
+                FillFromEnumerable(snapshot, items, result);
                 return;
             }
 
-            FillFromSingleValueOrProperties(parameters, result);
+            FillFromSingleValueOrProperties(snapshot, result);
         }
 
         private void FillDefaults(object?[] result)
@@ -292,7 +339,7 @@ namespace JV.ResultUtilities.ValidationMessage
             }
         }
 
-        private void FillFromEnumerable(object enumerable, List<object> items, object?[] result)
+        private void FillFromEnumerable(ParameterSnapshot snapshot, List<object> items, object?[] result)
         {
             if (items.Count == Parameters.Count)
             {
@@ -302,17 +349,18 @@ namespace JV.ResultUtilities.ValidationMessage
 
             if (HasSingleTargetParameter())
             {
-                FillSingleValue(enumerable, result);
+                FillSingleValue(snapshot.Value!, result);
                 return;
             }
 
             // IEnumerable count didn't match and not a single-value scenario.
             // Fall through to anonymous object handling (the object may have named properties).
-            ResolveFromReflection(enumerable, result);
+            ResolveFromReflection(snapshot, result);
         }
 
-        private void FillFromSingleValueOrProperties(object parameters, object?[] result)
+        private void FillFromSingleValueOrProperties(ParameterSnapshot snapshot, object?[] result)
         {
+            var parameters = snapshot.Value!;
             // Single-value check first — primitives like decimal/Guid have reflection properties
             // that would falsely match the anonymous object branch
             if (HasSingleTargetParameter() && SingleTargetParameter().ValidateValue(parameters))
@@ -321,7 +369,7 @@ namespace JV.ResultUtilities.ValidationMessage
                 return;
             }
 
-            ResolveFromReflection(parameters, result);
+            ResolveFromReflection(snapshot, result);
         }
 
         private void EnsureAllResolved(object? parameters, object?[] result)
@@ -352,13 +400,10 @@ namespace JV.ResultUtilities.ValidationMessage
             }
         }
 
-        private void ResolveFromReflection(object parameters, object?[] result)
+        private void ResolveFromReflection(ParameterSnapshot snapshot, object?[] result)
         {
-            var properties = TypePropertyCache.GetReadableProperties(parameters.GetType());
-            if (properties.Length == 0)
-                return;
-
-            FillNamed(ReadPropertyValues(properties, parameters), result);
+            if (snapshot.ReadProperties() is { } properties)
+                FillNamed(properties, result);
         }
 
         /// <summary>
@@ -370,8 +415,5 @@ namespace JV.ResultUtilities.ValidationMessage
 
         private ValidationParameter SingleTargetParameter() =>
             Parameters.Count == 1 ? Parameters[0] : Parameters.First(p => p.DefaultValue == null);
-
-        private static Dictionary<string, object?> ReadPropertyValues(PropertyInfo[] properties, object source) =>
-            properties.ToDictionary(p => p.Name, p => p.GetValue(source));
     }
 }

@@ -18,6 +18,8 @@
         <Product>JV.ResultUtilities</Product>
         <LangVersion>15</LangVersion>
         <Version>11.1.0</Version>
+        <!-- Turns on the trim, single-file and Native AOT analyzers and marks the package AOT-compatible. -->
+        <IsAotCompatible>true</IsAotCompatible>
     </PropertyGroup>
 
     <ItemGroup>

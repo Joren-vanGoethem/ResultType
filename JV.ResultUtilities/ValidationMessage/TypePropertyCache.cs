@@ -1,4 +1,5 @@
 using System;
+using System.Diagnostics.CodeAnalysis;
 using System.Linq;
 using System.Reflection;
 using System.Runtime.CompilerServices;
@@ -30,18 +31,24 @@ namespace JV.ResultUtilities.ValidationMessage
         /// The readable, non-indexer properties of <paramref name="type"/>, in the order
         /// <see cref="Type.GetProperties()"/> returned them. Callers must not modify the array.
         /// </summary>
-        internal static PropertyInfo[] GetReadableProperties(Type type) => Get(type).Readable;
+        internal static PropertyInfo[] GetReadableProperties([DynamicallyAccessedMembers(TrimAnnotations.ParameterProperties)] Type type) => Get(type).Readable;
 
         /// <summary>
         /// The number of properties <see cref="Type.GetProperties()"/> returns for <paramref name="type"/>,
         /// unfiltered, indexers and write-only properties included.
         /// </summary>
-        internal static int GetPublicPropertyCount(Type type) => Get(type).PublicCount;
+        internal static int GetPublicPropertyCount([DynamicallyAccessedMembers(TrimAnnotations.ParameterProperties)] Type type) => Get(type).PublicCount;
 
-        private static TypeProperties Get(Type type) =>
-            Cache.GetValue(type, static key => new Lazy<TypeProperties>(() => Reflect(key))).Value;
+        private static TypeProperties Get([DynamicallyAccessedMembers(TrimAnnotations.ParameterProperties)] Type type) =>
+            Cache.TryGetValue(type, out var cached) ? cached.Value : Add(type);
 
-        private static TypeProperties Reflect(Type type)
+        // Separate from Get so the hit path does not allocate the closure. The closure captures the annotated
+        // parameter rather than reading the table's unannotated key, so the trimmer can see that the
+        // properties Reflect asks for are kept.
+        private static TypeProperties Add([DynamicallyAccessedMembers(TrimAnnotations.ParameterProperties)] Type type) =>
+            Cache.GetValue(type, _ => new Lazy<TypeProperties>(() => Reflect(type))).Value;
+
+        private static TypeProperties Reflect([DynamicallyAccessedMembers(TrimAnnotations.ParameterProperties)] Type type)
         {
             Interlocked.Increment(ref _reflectionCount);
             var properties = type.GetProperties();

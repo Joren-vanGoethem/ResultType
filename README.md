@@ -11,6 +11,8 @@
 
 From version 11.1.0, both packages target `net11.0` only. If your app still runs on .NET 10, stay on 11.0.x. Your own code needs no particular C# version. Building this repository needs the .NET 11 SDK, 11.0.100 or later; `global.json` sets that minimum and rolls forward to newer SDKs.
 
+From version 11.1.0, both packages are trim- and Native AOT-compatible (`IsAotCompatible`). `ValidationMessage.Create`, `Result.Error` and `Result<T>.Error` calls that pass an anonymous object, a dictionary, an `object[]` or a single value work in a trimmed or AOT app with no warnings. `Result.Error<T>(key, value)` does warn, even for a single value, because it takes the value as `object`; write `Result<T>.Error(key, value)` instead. Every call that still needs reflection over a runtime type is marked `[RequiresUnreferencedCode]`, so the compiler warns at the call site and the warning names the trim-safe alternative. A parameters value typed as a base class or interface is now read through that type's properties; the guide lists the three affected call shapes. See [Trimming and Native AOT](Features-Guide.md#trimming-and-native-aot).
+
 ## Overview
 
 This package provides a robust Result type implementation for handling success and failure states in your application.

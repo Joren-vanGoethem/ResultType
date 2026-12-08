@@ -10,7 +10,7 @@ public static class StringRuleExtensions
         return builder.AddSyncRule(
             value => !string.IsNullOrWhiteSpace(value),
             BuiltInValidationKeys.NotEmpty,
-            _ => builder.PropertyName);
+            _ => [builder.PropertyName]);
     }
 
     /// <summary>
@@ -22,7 +22,7 @@ public static class StringRuleExtensions
         return builder.AddSyncRule(
             value => value is null || value.Length <= max,
             BuiltInValidationKeys.MaxLength,
-            _ => new object[] { builder.PropertyName, max });
+            _ => [builder.PropertyName, max]);
     }
 
     /// <summary>
@@ -34,6 +34,6 @@ public static class StringRuleExtensions
         return builder.AddSyncRule(
             value => value is null || value.Length >= min,
             BuiltInValidationKeys.MinLength,
-            _ => new object[] { builder.PropertyName, min });
+            _ => [builder.PropertyName, min]);
     }
 }
