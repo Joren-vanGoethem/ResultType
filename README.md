@@ -45,7 +45,7 @@ validation messages).
   - [Functional Combinators](Features-Guide.md#functional-combinators) (Map, Bind, Match, Ensure, Do)
   - [Merging Results](Features-Guide.md#merging-results)
   - [Collection Operations](Features-Guide.md#collection-operations) (TraverseAll, TraversePartialWithErrors)
-  - [Validation Messages](Features-Guide.md#validation-messages) (Keys, Parameters, FieldName, Metadata, HttpStatusCode, NamedParameters, CreateLenient, RawParameters, HasError)
+  - [Validation Messages](Features-Guide.md#validation-messages) (Keys, Parameters, FieldName, Metadata, HttpStatusCode, NamedParameters, Culture, CreateLenient, RawParameters, HasError)
   - [Validation Pipeline](Features-Guide.md#validation-pipeline) (Sync, Async, ShortCircuit)
   - [Exception Bridging](Features-Guide.md#exception-bridging)
   - [ASP.NET Core package](Features-Guide.md#aspnet-core-jvresultutilitiesaspnetcore) — ProblemDetails handler, per-key HTTP status, request validation

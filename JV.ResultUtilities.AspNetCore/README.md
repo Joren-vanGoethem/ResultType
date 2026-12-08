@@ -57,6 +57,6 @@ The body:
 - Validation failures are logged at `Information` (configurable). They are client errors.
 
 `IResultMessageTranslator` is the one seam you implement: `string Translate(ValidationMessage)`. The
-fallback returns the key. `ValidateModelFilter` runs every registered `IValidator` against matching
+fallback returns the key. `message.Parameters` is formatted with the invariant culture (`1.5`, never `1,5`). To show numbers or dates in the reader's language, format the raw values in `message.NamedParameters` with `CultureInfo.CurrentCulture`. `ValidateModelFilter` runs every registered `IValidator` against matching
 action arguments before the action and throws the same `ResultException`, so request-shape and
 business-rule failures share one wire shape.

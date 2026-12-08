@@ -23,6 +23,10 @@ A practical guide to every feature in JV.ResultUtilities, with real-world exampl
   - [Defining Validation Keys](#defining-validation-keys)
   - [Parameter Passing](#parameter-passing)
   - [Field Names](#field-names)
+  - [Key Metadata](#key-metadata)
+  - [Named Parameters](#named-parameters)
+  - [Culture](#culture)
+  - [Matching on Keys](#matching-on-keys)
   - [Lenient Creation](#lenient-creation)
   - [Raw Parameters](#raw-parameters)
 - [Validation Pipeline](#validation-pipeline)
@@ -527,6 +531,46 @@ its index (`"2"`).
 **Use NamedParameters when:** serialising errors for a client — `parameters.maximum` beats guessing which
 `{n}` placeholder a value was.
 
+### Culture
+
+`Parameters` formats numbers, dates, times, enums and GUIDs (every `IFormattable` value) with the
+invariant culture, so the text does not depend on the culture of the thread that creates the message:
+
+```c#
+var amountKey = ValidationKeyDefinition.Create("payment.amount.exceeded")
+    .WithDecimalParameter("amount")
+    .WithDecimalParameter("limit");
+
+CultureInfo.CurrentCulture = new CultureInfo("nl-BE");
+var message = ValidationMessage.Create(amountKey, new object[] { 1.5m, 100m });
+
+// message.Parameters                -> ["1.5", "100"], never "1,5"
+// message.NamedParameters["amount"] -> 1.5m, the raw decimal
+```
+
+Values that are not `IFormattable`, such as records, tuples and anonymous objects, use their own
+`ToString()`, which may still follow the current culture. A string value is kept exactly as you passed it.
+
+String input to a numeric, date, time or time-span parameter must be in the invariant format. ISO 8601
+dates and times (`"2026-12-08"`, `"2026-12-08T14:30:00"`) and `"1.5"` are accepted on every server.
+Strings in a culture's own format fail validation, and `Create` throws `ArgumentException` for them:
+a day-first date such as `"25/12/2026"`, a comma-decimal number with grouping such as `"1.234,5"`, or a
+comma-fraction time span such as `"01:30:00,5"`. Invariant number parsing allows thousands separators, so
+`"1,5"` passes a decimal parameter (as 15) and is kept as `"1,5"`.
+
+If your translator shows numbers or dates in the reader's language, format the raw values in
+`NamedParameters` with `CultureInfo.CurrentCulture` instead of using `Parameters`. Request localization
+sets `CurrentCulture` per request; `CurrentUICulture` only picks the resource strings.
+
+```c#
+var args = message.KeyDefinition.Parameters
+    .Select(p => message.NamedParameters.GetValueOrDefault(p.Name))
+    .ToArray();
+var text = string.Format(CultureInfo.CurrentCulture, template, args);
+```
+
+Before 11.1.0, `Parameters` used the creating thread's `CurrentCulture`, and string input was parsed with it.
+
 ### Matching on Keys
 
 `HasError`, `HasErrorWithPrefix` and `MessagesFor` are defined on `ResultType`, so they work on both
@@ -553,7 +597,7 @@ definition re-created in a test matches one declared in production code.
 
 ### Lenient Creation
 
-`CreateLenient` bypasses parameter type validation. Parameters are simply converted via `ToString()`.
+`CreateLenient` bypasses parameter type validation. Parameters are converted to strings: `IFormattable` values with the invariant culture, other values with their own `ToString()`, and `null` becomes an empty string.
 
 ```c#
 // Scenario: bridging with external validation systems that provide arbitrary error data
@@ -577,7 +621,7 @@ var AmountKey = ValidationKeyDefinition.Create("payment.amount.exceeded")
 
 var message = ValidationMessage.Create(AmountKey, new object[] { 150.00m, 100.00m });
 
-message.Parameters;    // ["150.00", "100.00"] — formatted strings
+message.Parameters;    // ["150.00", "100.00"] — formatted strings, invariant culture
 message.RawParameters; // [150.00m, 100.00m]  — original decimal values
 
 // Scenario: programmatically inspect error parameters for retry logic
