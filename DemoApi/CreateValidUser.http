@@ -105,3 +105,21 @@ Accept-Language: nl
 POST {{host}}/results
 Content-Type: application/json
 Accept-Language: nl
+
+###########################################################
+# Minimal API (same validator and problem body, no exception)
+###########################################################
+
+### Create User - Empty name and invalid email (minimal API)
+POST {{host}}/minimal/users
+Content-Type: application/json
+Accept-Language: en
+
+{
+  "name": " ",
+  "email": "not-an-email"
+}
+
+### Get User - Not found (minimal API, ToProblemResult)
+GET {{host}}/minimal/users/3f2c0a1e-0000-4000-8000-000000000001
+Accept-Language: en

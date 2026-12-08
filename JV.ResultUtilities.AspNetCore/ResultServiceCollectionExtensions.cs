@@ -28,6 +28,7 @@ public static class ResultServiceCollectionExtensions
         services.AddOptions<ResultProblemDetailsOptions>();
         if (configure != null) services.Configure(configure);
         services.TryAddSingleton<IResultMessageTranslator, KeyResultMessageTranslator>();
+        services.TryAddSingleton<ResultProblemDetailsFactory>();
         services.AddExceptionHandler<ResultExceptionHandler>();
         return services;
     }

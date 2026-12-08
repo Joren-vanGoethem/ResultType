@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using DemoApi.Endpoints;
 using DemoApi.Translations;
 using DemoApi.Validation;
 using JV.ResultUtilities.AspNetCore;
@@ -47,7 +48,8 @@ public class Startup
     // key (see ValidationKeys.User.NotFound), so controllers call ThrowIfFailure() and nothing else.
     services.AddResultProblemDetails<ResxResultMessageTranslator>();
 
-    // Every AbstractValidator<T> in this assembly runs against matching action arguments before the action.
+    // Every AbstractValidator<T> in this assembly runs against matching action arguments before the action,
+    // and against minimal API arguments on endpoints marked WithResultValidation() (see MinimalUserEndpoints).
     services.AddResultValidation(typeof(Startup).Assembly);
 
     services.AddControllers();
@@ -74,6 +76,7 @@ public class Startup
     app.UseAuthorization();
     
     app.MapControllers();
+    app.MapMinimalUserEndpoints();
     
     app.Run();
   }
