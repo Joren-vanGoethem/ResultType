@@ -692,14 +692,14 @@ var pipeline = new ValidationPipeline<RegistrationRequest>()
     .AddRule(req => req.Name.Length >= 3           // sync — fast checks first
         ? Result.Ok()
         : Result.Error(NameTooShortKey, new object[] { req.Name.Length, 3 }))
-    .AddRule(async req =>                          // async — database check
+    .AddRule(async (req, ct) =>                    // async — database check, receives the token
     {
-        var exists = await db.Users.AnyAsync(u => u.Email == req.Email);
+        var exists = await db.Users.AnyAsync(u => u.Email == req.Email, ct);
         return exists
             ? Result.Error(EmailTakenKey, req.Email)
             : Result.Ok();
     })
-    .AddRule(async req =>                          // async — external service
+    .AddRule(async req =>                          // async — token-less rules still work
     {
         var isDisposable = await emailChecker.IsDisposableAsync(req.Email);
         return isDisposable
@@ -707,9 +707,23 @@ var pipeline = new ValidationPipeline<RegistrationRequest>()
             : Result.Ok();
     });
 
-// Must use ValidateAsync when async rules are present
-Result<RegistrationRequest> result = await pipeline.ValidateAsync(request);
+// Must use ValidateAsync when async rules are present; the token is optional
+Result<RegistrationRequest> result = await pipeline.ValidateAsync(request, cancellationToken);
 ```
+
+The same works on an `AbstractValidator<T>`: `MustAsync` has an overload whose predicate receives the token passed to `ValidateAsync`.
+
+```c#
+RuleFor(x => x.Email).MustAsync(async (email, ct) => !await users.ExistsAsync(email, ct));
+
+var result = await validator.ValidateAsync(request, cancellationToken);
+```
+
+The pipeline checks the token before each async rule (before the batch when `ShortCircuit` is false). Once it is cancelled, `ValidateAsync` throws `OperationCanceledException` instead of returning a result; a rule cancelled mid-run usually surfaces as its subclass `TaskCanceledException`, so catch `OperationCanceledException`. A pipeline that has only sync rules ignores the token.
+
+`ValidateAsync(value)` and `ValidateAsync(value, token)` are separate overloads, so `validator.ValidateAsync` still works as a method group: `items.TraverseAllAsync(validator.ValidateAsync)` binds to the token-less traversal and `items.TraverseAllAsync(validator.ValidateAsync, ct)` to the token-aware one.
+
+**Gotcha:** `MustAsync(null)` no longer compiles; it is ambiguous between the two `MustAsync` overloads.
 
 **Gotcha:** Calling `Validate()` (sync) when async rules are registered throws `InvalidOperationException`. Use `ValidateAsync()`.
 
@@ -830,7 +844,7 @@ public async Task<IActionResult> PlaceOrder([FromBody] OrderRequest request)
         .BindAsync(async charge => await orderService.CreateAsync(request, charge))
         .DoAsync(async order => await emailService.SendConfirmationAsync(order))
         .MatchAsync(
-            onSuccess: order => Ok(new { orderId = order.Id, status = "confirmed" }),
+            onSuccess: order => (IActionResult)Ok(new { orderId = order.Id, status = "confirmed" }),
             onFailure: errors => BadRequest(new { errors = errors.Select(e => e.MapToErrorMessage()) })
         );
 }
@@ -855,3 +869,30 @@ public async Task<IActionResult> ImportProducts([FromBody] ProductImportRequest[
     });
 }
 ```
+
+### Passing a cancellation token
+
+Every async extension that takes a delegate (`MapAsync`, `BindAsync`, `DoAsync`, `MatchAsync`, `TraverseAllAsync`, `TraverseAllParallelAsync`, `TraversePartialWithErrorsAsync`, `TraversePartialWithErrorsParallelAsync`) has a token-aware overload. Give the delegate a second `ct` parameter and pass the token as the last argument:
+
+```c#
+public async Task<IActionResult> PlaceOrder([FromBody] OrderRequest request, CancellationToken ct)
+{
+    var validationResult = await pipeline.ValidateAsync(request, ct);
+
+    return await validationResult
+        .MapAsync((req, ct) => pricingService.CalculateTotalAsync(req, ct), ct)
+        .BindAsync((total, ct) => paymentService.ChargeAsync(request.PaymentMethod, total, ct), ct)
+        .DoAsync((charge, ct) => eventBus.PublishAsync(new PaymentProcessedEvent(charge.Id), ct), ct)
+        .MatchAsync(
+            onSuccess: charge => (IActionResult)Ok(new { chargeId = charge.Id }),
+            onFailure: errors => BadRequest(new { errors = errors.Select(e => e.MapToErrorMessage()) })
+        );
+}
+
+var imported = await products.TraverseAllAsync((product, ct) => importService.ImportAsync(product, ct), ct);
+```
+
+- The token is required on these overloads. A one-parameter lambda (`x => ...`) always binds to the token-less overload, and a two-parameter lambda (`(x, ct) => ...`) always binds to the token-aware one.
+- A cancelled token throws `OperationCanceledException` before the delegate would run. A delegate that honours the token mid-run usually throws its subclass `TaskCanceledException`. `TraverseAllAsync` and `TraversePartialWithErrorsAsync` check it before each item; the parallel variants check it once before starting the batch.
+- A failed result still short-circuits: `MapAsync`, `BindAsync` and `DoAsync` return the failure without checking the token, because they run no delegate.
+- `MatchAsync` with synchronous handlers, `MapSync` and `BindSync` run no async delegate and have no token overload.

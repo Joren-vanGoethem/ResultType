@@ -297,7 +297,32 @@ var pipeline = new ValidationPipeline<User>()
 var result = await pipeline.ValidateAsync(user);
 ```
 
+To stop a rule when the caller cancels (a disconnected HTTP client, a shutdown), add it as `Func<T, CancellationToken, Task<Result>>` and pass the token to `ValidateAsync`. Every token-aware rule receives that token:
+
+```c#
+var pipeline = new ValidationPipeline<User>()
+    .AddRule(async (user, ct) =>
+    {
+        var exists = await userRepository.ExistsAsync(user.Email, ct);
+        return exists ? Result.Error(EmailTakenKey, user.Email) : Result.Ok();
+    });
+
+var result = await pipeline.ValidateAsync(user, cancellationToken);
+```
+
+`AbstractValidator<T>` has the same overload on `MustAsync`:
+
+```c#
+RuleFor(x => x.Email).MustAsync(async (email, ct) => !await userRepository.ExistsAsync(email, ct));
+```
+
+The pipeline checks the token before each async rule, or once before the batch when `ShortCircuit` is false. A cancelled token makes `ValidateAsync` throw `OperationCanceledException` (a rule cancelled mid-run usually throws its subclass `TaskCanceledException`). Token-less rules (`async user => ...`) keep working and ignore the token; omitting the token passes `CancellationToken.None`.
+
 > **Note**: Calling `Validate()` (synchronous) throws `InvalidOperationException` if any async rules have been added. Use `ValidateAsync()` when async rules are present.
+
+> **Implementing `IValidator` yourself**: as of 11.1.0 the interface has an abstract `ValidateObjectAsync(object instance, CancellationToken cancellationToken)`. Implement it and pass the token to your async work. `ValidateObjectAsync(object instance)` is now a default interface method that calls it with `CancellationToken.None`, so you can delete your token-less implementation.
+
+> **Note**: `MustAsync(null)` no longer compiles; it is ambiguous between the token-less and the token-aware overload.
 
 ### Short-Circuit Mode
 
