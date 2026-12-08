@@ -157,6 +157,8 @@ Parameters are matched by property names. Order does not matter.
 Result.Error(UsernameInvalidKey, new { minLength = 5, username = "jsmith" });
 ```
 
+The library reads the object's public properties through reflection once per type and caches the result for the lifetime of the process, so building many messages from the same anonymous type does not repeat that work.
+
 #### 3. Named Parameters (Dictionary)
 Useful when parameters are dynamically generated.
 

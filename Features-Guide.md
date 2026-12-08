@@ -458,6 +458,8 @@ var AllDefaultsKey = ValidationKeyDefinition.Create("all.defaults")
 ValidationMessage.Create(AllDefaultsKey); // uses all defaults
 ```
 
+For anonymous objects and other plain objects, the library reflects over the type once and caches its readable properties per type, so creating messages from the same anonymous type on a hot path costs no repeated reflection.
+
 ### Field Names
 
 Associate a validation key with a form field for easier error mapping in UIs:

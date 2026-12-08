@@ -30,25 +30,34 @@ namespace JV.ResultUtilities.ValidationMessage
             if (keyDefinition == null) throw new ArgumentNullException(nameof(keyDefinition));
             if (!keyDefinition.ValidateParameters(parameters))
             {
-                int receivedCount = 0;
-                if (parameters is object[] pArray) receivedCount = pArray.Length;
-                else if (parameters is System.Collections.ICollection col) receivedCount = col.Count;
-                else if (parameters != null) receivedCount = parameters.GetType().GetProperties().Length;
-
                 throw new ArgumentException(
-                    $"Parameters do not match the required definition. Expected {keyDefinition.Parameters.Count} parameters of types: {string.Join(", ", keyDefinition.Parameters.Select(p => $"{p.Name} ({p.Type})"))}. Received {receivedCount} parameters.",
+                    $"Parameters do not match the required definition. Expected {keyDefinition.Parameters.Count} parameters of types: {string.Join(", ", keyDefinition.Parameters.Select(p => $"{p.Name} ({p.Type})"))}. Received {CountReceived(parameters)} parameters.",
                     nameof(parameters));
             }
 
             KeyDefinition = keyDefinition;
             TranslationKey = keyDefinition.TranslationKey;
-            var resolved = keyDefinition.ResolveParameterValues(parameters);
+            // Validated just above; the public ResolveParameterValues would validate a second time.
+            var resolved = keyDefinition.ResolveValidatedParameterValues(parameters);
             Parameters = new string[resolved.Length];
             for (var i = 0; i < resolved.Length; i++)
                 Parameters[i] = keyDefinition.Parameters[i].FormatValue(resolved[i]!);
 
             RawParameters = parameters is object[] arr ? arr : parameters != null ? [parameters] : null;
             NamedParameters = ZipNames(keyDefinition, resolved);
+        }
+
+        /// <summary>
+        /// The parameter count the mismatch message reports: the array length, the collection count, or the
+        /// number of public properties on any other object.
+        /// </summary>
+        private static int CountReceived(object? parameters)
+        {
+            if (parameters is object[] pArray) return pArray.Length;
+            if (parameters is System.Collections.ICollection col) return col.Count;
+            if (parameters != null) return TypePropertyCache.GetPublicPropertyCount(parameters.GetType());
+
+            return 0;
         }
 
         private readonly record struct LenientMarker;

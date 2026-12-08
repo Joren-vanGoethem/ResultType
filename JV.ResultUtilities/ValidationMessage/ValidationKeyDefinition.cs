@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Reflection;
 
 namespace JV.ResultUtilities.ValidationMessage
 {
@@ -105,109 +106,83 @@ namespace JV.ResultUtilities.ValidationMessage
                 return Parameters.All(p => p.DefaultValue != null && p.ValidateValue(p.DefaultValue));
 
             if (parameters is object[] positionalParams)
-            {
-                if (positionalParams.Length != Parameters.Count)
-                    return false;
-
-                for (int i = 0; i < Parameters.Count; i++)
-                {
-                    if (!Parameters[i].ValidateValue(positionalParams[i]))
-                        return false;
-                }
-
-                return true;
-            }
+                return ValidatePositional(positionalParams);
 
             if (parameters is string) // Strings are enumerable but we want to treat them as single values
-            {
-                // If it's a single value, it can only match if there is exactly one parameter or if there is exactly one parameter without a default value
-                if (Parameters.Count(p => p.DefaultValue is null) != 1)
-                    return false;
-                
-                return Parameters[0].ValidateValue(parameters);
-            }
+                return ValidateSingleString(parameters);
 
             if (parameters is IDictionary<string, object> dictionaryParams)
-            {
-                foreach (var parameter in Parameters)
-                {
-                    if (dictionaryParams.TryGetValue(parameter.Name, out var value))
-                    {
-                        if (!parameter.ValidateValue(value))
-                            return false;
-                    }
-                    else if (parameter.DefaultValue == null)
-                    {
-                        return false;
-                    }
-                }
-
-                return true;
-            }
+                return ValidateNamed(dictionaryParams);
 
             // If it's an IEnumerable (and not string/object[] which are handled above), it might be positional
             if (parameters is System.Collections.IEnumerable enumerable)
             {
-                var list = new List<object>();
-                foreach (var item in enumerable) list.Add(item);
-
-                if (list.Count == Parameters.Count)
-                {
-                    for (int i = 0; i < Parameters.Count; i++)
-                    {
-                        if (!Parameters[i].ValidateValue(list[i]))
-                            return false;
-                    }
-                    return true;
-                }
+                var items = ToList(enumerable);
+                if (items.Count == Parameters.Count)
+                    return ValidatePositional(items);
             }
 
+            return ValidateSingleValueOrProperties(parameters);
+        }
+
+        private bool ValidatePositional(IReadOnlyList<object> values)
+        {
+            if (values.Count != Parameters.Count)
+                return false;
+
+            for (int i = 0; i < Parameters.Count; i++)
+            {
+                if (!Parameters[i].ValidateValue(values[i]))
+                    return false;
+            }
+
+            return true;
+        }
+
+        private bool ValidateSingleString(object value)
+        {
+            // If it's a single value, it can only match if there is exactly one parameter or if there is exactly one parameter without a default value
+            if (Parameters.Count(p => p.DefaultValue is null) != 1)
+                return false;
+
+            return Parameters[0].ValidateValue(value);
+        }
+
+        private bool ValidateNamed<TValue>(IDictionary<string, TValue> values)
+        {
+            foreach (var parameter in Parameters)
+            {
+                if (!MatchesNamedValue(parameter, values))
+                    return false;
+            }
+
+            return true;
+        }
+
+        private static bool MatchesNamedValue<TValue>(ValidationParameter parameter, IDictionary<string, TValue> values)
+        {
+            if (!values.TryGetValue(parameter.Name, out var value))
+                return parameter.DefaultValue != null;
+
+            return parameter.ValidateValue(value);
+        }
+
+        private bool ValidateSingleValueOrProperties(object parameters)
+        {
             // Single-value check — must come before anonymous object check because primitive types
             // like decimal, Guid, DateTime etc. have reflection properties that would falsely match
             // the anonymous object branch
-            if (Parameters.Count == 1 || Parameters.Count(p => p.DefaultValue == null) == 1)
-            {
-                var targetParam = Parameters.Count == 1
-                    ? Parameters[0]
-                    : Parameters.First(p => p.DefaultValue == null);
-
-                if (targetParam.ValidateValue(parameters))
-                    return true;
-            }
+            if (HasSingleTargetParameter() && SingleTargetParameter().ValidateValue(parameters))
+                return true;
 
             // Support anonymous objects
-            var properties = parameters.GetType().GetProperties();
-            if (properties.Length > 0 && properties.Any(p => p.CanRead && p.GetIndexParameters().Length == 0))
-            {
-                var propDict = properties
-                    .Where(p => p.CanRead && p.GetIndexParameters().Length == 0)
-                    .ToDictionary(p => p.Name, p => p.GetValue(parameters));
-
-                foreach (var parameter in Parameters)
-                {
-                    if (propDict.TryGetValue(parameter.Name, out var value))
-                    {
-                        if (!parameter.ValidateValue(value))
-                            return false;
-                    }
-                    else if (parameter.DefaultValue == null)
-                    {
-                        return false;
-                    }
-                }
-
-                return true;
-            }
+            var properties = TypePropertyCache.GetReadableProperties(parameters.GetType());
+            if (properties.Length > 0)
+                return ValidateNamed(ReadPropertyValues(properties, parameters));
 
             // Final fallback: if there's only one parameter, maybe the 'parameters' object IS the value
-            if (Parameters.Count == 1 || Parameters.Count(p => p.DefaultValue == null) == 1)
-            {
-                var targetParam = Parameters.Count == 1 
-                    ? Parameters[0] 
-                    : Parameters.First(p => p.DefaultValue == null);
-                
-                return targetParam.ValidateValue(parameters);
-            }
+            if (HasSingleTargetParameter())
+                return SingleTargetParameter().ValidateValue(parameters);
 
             return false;
         }
@@ -235,81 +210,117 @@ namespace JV.ResultUtilities.ValidationMessage
             if (!ValidateParameters(parameters))
                 throw new ArgumentException("Parameters do not match the required definition", nameof(parameters));
 
-            var result = new object?[Parameters.Count];
+            return ResolveValidatedParameterValues(parameters);
+        }
 
+        /// <summary>
+        /// <see cref="ResolveParameterValues"/> without its <see cref="ValidateParameters"/> call, for a caller
+        /// that has just validated <paramref name="parameters"/> itself and must not pay for it twice.
+        /// </summary>
+        internal object?[] ResolveValidatedParameterValues(object? parameters)
+        {
+            var result = new object?[Parameters.Count];
+            FillResolvedValues(parameters, result);
+            EnsureAllResolved(parameters, result);
+            return result;
+        }
+
+        private void FillResolvedValues(object? parameters, object?[] result)
+        {
             if (parameters == null)
             {
-                for (int i = 0; i < Parameters.Count; i++)
-                {
-                    result[i] = Parameters[i].DefaultValue;
-                }
+                FillDefaults(result);
+                return;
             }
-            else if (parameters is object[] positionalParams)
+
+            if (parameters is object[] positionalParams)
             {
-                for (int i = 0; i < Parameters.Count; i++)
-                {
-                    result[i] = positionalParams[i] ?? Parameters[i].DefaultValue;
-                }
+                FillPositional(positionalParams, result);
+                return;
             }
-            else if (parameters is string)
+
+            if (parameters is string)
             {
                 FillSingleValue(parameters, result);
-            }
-            else if (parameters is IDictionary<string, object> dictionaryParams)
-            {
-                for (int i = 0; i < Parameters.Count; i++)
-                {
-                    var parameter = Parameters[i];
-                    dictionaryParams.TryGetValue(parameter.Name, out var value);
-                    result[i] = value ?? parameter.DefaultValue;
-                }
-            }
-            else if (parameters is System.Collections.IEnumerable enumerable)
-            {
-                var list = new List<object>();
-                foreach (var item in enumerable) list.Add(item);
-                if (list.Count == Parameters.Count)
-                {
-                    for (int i = 0; i < Parameters.Count; i++)
-                    {
-                        result[i] = list[i] ?? Parameters[i].DefaultValue;
-                    }
-                }
-                else if (Parameters.Count == 1 || Parameters.Count(p => p.DefaultValue == null) == 1)
-                {
-                    FillSingleValue(parameters, result);
-                }
-                else
-                {
-                    // IEnumerable count didn't match and not a single-value scenario.
-                    // Fall through to anonymous object handling (the object may have named properties).
-                    ResolveFromReflection(parameters, result);
-                }
-            }
-            else
-            {
-                // Single-value check first — primitives like decimal/Guid have reflection properties
-                // that would falsely match the anonymous object branch
-                bool handledAsSingleValue = false;
-                if (Parameters.Count == 1 || Parameters.Count(p => p.DefaultValue == null) == 1)
-                {
-                    var targetParam = Parameters.Count == 1
-                        ? Parameters[0]
-                        : Parameters.First(p => p.DefaultValue == null);
-
-                    if (targetParam.ValidateValue(parameters))
-                    {
-                        FillSingleValue(parameters, result);
-                        handledAsSingleValue = true;
-                    }
-                }
-
-                if (!handledAsSingleValue)
-                {
-                    ResolveFromReflection(parameters, result);
-                }
+                return;
             }
 
+            if (parameters is IDictionary<string, object> dictionaryParams)
+            {
+                FillNamed(dictionaryParams, result);
+                return;
+            }
+
+            if (parameters is System.Collections.IEnumerable enumerable)
+            {
+                FillFromEnumerable(enumerable, result);
+                return;
+            }
+
+            FillFromSingleValueOrProperties(parameters, result);
+        }
+
+        private void FillDefaults(object?[] result)
+        {
+            for (int i = 0; i < Parameters.Count; i++)
+            {
+                result[i] = Parameters[i].DefaultValue;
+            }
+        }
+
+        private void FillPositional(IReadOnlyList<object> values, object?[] result)
+        {
+            for (int i = 0; i < Parameters.Count; i++)
+            {
+                result[i] = values[i] ?? Parameters[i].DefaultValue;
+            }
+        }
+
+        private void FillNamed<TValue>(IDictionary<string, TValue> values, object?[] result)
+        {
+            for (int i = 0; i < Parameters.Count; i++)
+            {
+                var parameter = Parameters[i];
+                values.TryGetValue(parameter.Name, out var value);
+                result[i] = (object?)value ?? parameter.DefaultValue;
+            }
+        }
+
+        private void FillFromEnumerable(System.Collections.IEnumerable enumerable, object?[] result)
+        {
+            var items = ToList(enumerable);
+            if (items.Count == Parameters.Count)
+            {
+                FillPositional(items, result);
+                return;
+            }
+
+            if (HasSingleTargetParameter())
+            {
+                FillSingleValue(enumerable, result);
+                return;
+            }
+
+            // IEnumerable count didn't match and not a single-value scenario.
+            // Fall through to anonymous object handling (the object may have named properties).
+            ResolveFromReflection(enumerable, result);
+        }
+
+        private void FillFromSingleValueOrProperties(object parameters, object?[] result)
+        {
+            // Single-value check first — primitives like decimal/Guid have reflection properties
+            // that would falsely match the anonymous object branch
+            if (HasSingleTargetParameter() && SingleTargetParameter().ValidateValue(parameters))
+            {
+                FillSingleValue(parameters, result);
+                return;
+            }
+
+            ResolveFromReflection(parameters, result);
+        }
+
+        private void EnsureAllResolved(object? parameters, object?[] result)
+        {
             for (int i = 0; i < result.Length; i++)
             {
                 if (result[i] == null)
@@ -319,8 +330,6 @@ namespace JV.ResultUtilities.ValidationMessage
                         $"This indicates a mismatch between ValidateParameters and ResolveParameterValues for input type '{parameters?.GetType().FullName}'.");
                 }
             }
-
-            return result;
         }
 
         /// <summary>
@@ -340,19 +349,31 @@ namespace JV.ResultUtilities.ValidationMessage
 
         private void ResolveFromReflection(object parameters, object?[] result)
         {
-            var properties = parameters.GetType().GetProperties();
-            var filteredProps = properties.Where(p => p.CanRead && p.GetIndexParameters().Length == 0).ToList();
+            var properties = TypePropertyCache.GetReadableProperties(parameters.GetType());
+            if (properties.Length == 0)
+                return;
 
-            if (filteredProps.Count > 0)
-            {
-                var propDict = filteredProps.ToDictionary(p => p.Name, p => p.GetValue(parameters));
-                for (int i = 0; i < Parameters.Count; i++)
-                {
-                    var parameter = Parameters[i];
-                    propDict.TryGetValue(parameter.Name, out var value);
-                    result[i] = value ?? parameter.DefaultValue;
-                }
-            }
+            FillNamed(ReadPropertyValues(properties, parameters), result);
+        }
+
+        /// <summary>
+        /// True when a single supplied value has exactly one slot to fill: the key declares one parameter,
+        /// or exactly one parameter without a default.
+        /// </summary>
+        private bool HasSingleTargetParameter() =>
+            Parameters.Count == 1 || Parameters.Count(p => p.DefaultValue == null) == 1;
+
+        private ValidationParameter SingleTargetParameter() =>
+            Parameters.Count == 1 ? Parameters[0] : Parameters.First(p => p.DefaultValue == null);
+
+        private static Dictionary<string, object?> ReadPropertyValues(PropertyInfo[] properties, object source) =>
+            properties.ToDictionary(p => p.Name, p => p.GetValue(source));
+
+        private static List<object> ToList(System.Collections.IEnumerable enumerable)
+        {
+            var list = new List<object>();
+            foreach (var item in enumerable) list.Add(item);
+            return list;
         }
     }
 }
