@@ -204,8 +204,9 @@ var keyDefinition = ValidationKeyDefinition
     .WithUriParameter("website");
 ```
 
-`Parameters` formats every value with the invariant culture: `1.5m` is always `"1.5"`. String input to
-numeric, date and time parameters is parsed with the invariant culture as well. See
+`Parameters` formats numbers, dates and times with the invariant culture: `1.5m` is always `"1.5"`.
+String input to numeric, date and time parameters must use the invariant format, such as `"1.5"` or
+`"2026-12-08"`; a culture format such as `"25/12/2026"` makes `Create` throw. See
 [Culture](Features-Guide.md#culture) for how to show localized numbers in a translation.
 
 ## Validation Message Types
@@ -220,7 +221,7 @@ ValidationMessage.Create(UsernameInvalidKey, user.Username, 3);
 
 ### Lenient Creation
 
-When you need to create a message without parameter type validation (e.g., for dynamic parameters or bridging with external systems), use `CreateLenient`. Parameters are converted to strings with the invariant culture, and `null` becomes an empty string:
+When you need to create a message without parameter type validation (e.g., for dynamic parameters or bridging with external systems), use `CreateLenient`. Parameters are converted to strings: `IFormattable` values with the invariant culture, other values with their own `ToString()`, and `null` becomes an empty string:
 
 ```c#
 var message = ValidationMessage.CreateLenient(UsernameInvalidKey, "value1", 42, someObject);

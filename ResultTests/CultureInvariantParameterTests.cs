@@ -42,7 +42,7 @@ public class CultureInvariantParameterTests
 
     [Theory]
     [MemberData(nameof(Cultures))]
-    public void Integer_FormatsWithoutGroupSeparators(string culture)
+    public void Integer_FormatsWithInvariantDigitsAndSign(string culture)
     {
         var key = ValidationKeyDefinition.Create("k").WithIntParameter("count");
 
@@ -111,7 +111,6 @@ public class CultureInvariantParameterTests
         var message = InCulture("nl-BE", () => ValidationMessage.Create(key, 1.5m));
 
         Assert.Equal(1.5m, message.NamedParameters["max"]);
-        Assert.Equal("1,5", string.Format(new CultureInfo("nl-BE"), "{0}", message.NamedParameters["max"]));
     }
 
     [Fact]
@@ -119,8 +118,91 @@ public class CultureInvariantParameterTests
     {
         var key = ValidationKeyDefinition.Create("Amount.TooHigh").WithDecimalParameter("max");
 
-        var text = InCulture("de-CH", () => ValidationMessage.Create(key, 1.5m).MapToErrorMessage());
+        var text = InCulture("nl-BE", () => ValidationMessage.Create(key, 1.5m).MapToErrorMessage());
 
         Assert.Equal("ValidationKey: Amount.TooHigh Parameters: 1.5", text);
+    }
+
+    [Theory]
+    [MemberData(nameof(Cultures))]
+    public void IntegerStringInput_ValidatesTheSameUnderEveryCulture(string culture)
+    {
+        var key = ValidationKeyDefinition.Create("k").WithIntParameter("count");
+
+        InCulture(culture, () =>
+        {
+            Assert.True(key.ValidateParameters("-42"));
+            Assert.False(key.ValidateParameters("1.5"));
+            return 0;
+        });
+    }
+
+    [Theory]
+    [InlineData("nl-BE", "25/12/2026")]
+    [InlineData("fr-FR", "25/12/2026")]
+    [InlineData("de-CH", "25.12.2026")]
+    public void CultureFormattedDateString_IsRejected(string culture, string day)
+    {
+        var key = ValidationKeyDefinition.Create("k").WithDateOnlyParameter("day");
+
+        Assert.False(InCulture(culture, () => key.ValidateParameters(day)));
+        Assert.Throws<ArgumentException>(() => InCulture(culture, () => ValidationMessage.Create(key, day)));
+    }
+
+    [Theory]
+    [InlineData("nl-BE", "1.234,5")]
+    [InlineData("fr-FR", "1 234,5")]
+    public void CultureFormattedDecimalString_IsRejected(string culture, string amount)
+    {
+        var key = ValidationKeyDefinition.Create("k").WithDecimalParameter("amount");
+
+        Assert.False(InCulture(culture, () => key.ValidateParameters(amount)));
+    }
+
+    [Fact]
+    public void CommaDecimalString_PassesAsGroupedNumberAndIsKeptVerbatim()
+    {
+        // NumberStyles.Number allows thousands separators, so "1,5" validates (as 15). The text is kept as passed.
+        var key = ValidationKeyDefinition.Create("k").WithDecimalParameter("amount");
+
+        Assert.Equal("1,5", Format("nl-BE", key, "1,5"));
+    }
+
+    public enum Severity { Low, High }
+
+    [Theory]
+    [MemberData(nameof(Cultures))]
+    public void OtherFormattableValues_FormatInvariantly(string culture)
+    {
+        var parameters = InCulture(culture, () => ValidationMessage.CreateLenient(
+            ValidationKeyDefinition.Create("k"),
+            Severity.High,
+            Guid.Parse("6f9619ff-8b86-d011-b42d-00cf4fc964ff"),
+            new DateTimeOffset(2026, 12, 8, 14, 30, 0, TimeSpan.FromHours(1))).Parameters);
+
+        Assert.Equal(["High", "6f9619ff-8b86-d011-b42d-00cf4fc964ff", "12/08/2026 14:30:00 +01:00"], parameters);
+    }
+
+    private sealed class RejectsGeneralFormat : IFormattable
+    {
+        public string ToString(string? format, IFormatProvider? formatProvider) => throw new FormatException();
+        public override string ToString() => "plain";
+    }
+
+    [Fact]
+    public void FormattableThatRejectsNullFormat_FallsBackToToString()
+    {
+        var message = ValidationMessage.CreateLenient(ValidationKeyDefinition.Create("k"), new RejectsGeneralFormat());
+
+        Assert.Equal(["plain"], message.Parameters);
+    }
+
+    [Fact]
+    public void SurplusLenientValues_AreKeyedByInvariantIndex()
+    {
+        var message = InCulture("ar-SA",
+            () => ValidationMessage.CreateLenient(ValidationKeyDefinition.Create("k"), "a", "b"));
+
+        Assert.Equal(["0", "1"], message.NamedParameters.Keys);
     }
 }

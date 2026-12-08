@@ -76,7 +76,7 @@ namespace JV.ResultUtilities.ValidationMessage
             {
                 var name = i < keyDefinition.Parameters.Count
                     ? keyDefinition.Parameters[i].Name
-                    : i.ToString();
+                    : InvariantText.Of(i);
                 named[name] = values[i];
             }
 
@@ -95,7 +95,8 @@ namespace JV.ResultUtilities.ValidationMessage
 
         /// <summary>
         /// Creates a ValidationMessage without parameter type validation.
-        /// Parameters are converted to strings with the invariant culture; null becomes an empty string.
+        /// Parameters are converted to strings: <see cref="IFormattable"/> values with the invariant culture,
+        /// other values with their own ToString(), and null becomes an empty string.
         /// </summary>
         public static ValidationMessage CreateLenient(ValidationKeyDefinition keyDefinition, params object?[]? parameters)
         {

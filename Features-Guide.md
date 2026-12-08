@@ -533,33 +533,43 @@ its index (`"2"`).
 
 ### Culture
 
-`Parameters` always uses the invariant culture, so the text does not depend on the culture of the thread
-that creates the message:
+`Parameters` formats numbers, dates, times, enums and GUIDs (every `IFormattable` value) with the
+invariant culture, so the text does not depend on the culture of the thread that creates the message:
 
 ```c#
-CultureInfo.CurrentCulture = new CultureInfo("nl-BE");
-var message = ValidationMessage.Create(AmountKey, new object[] { 1.5m, 100m });
+var amountKey = ValidationKeyDefinition.Create("payment.amount.exceeded")
+    .WithDecimalParameter("amount")
+    .WithDecimalParameter("limit");
 
-message.Parameters;               // ["1.5", "100"], never "1,5"
-message.NamedParameters["amount"]; // 1.5m, the raw decimal
+CultureInfo.CurrentCulture = new CultureInfo("nl-BE");
+var message = ValidationMessage.Create(amountKey, new object[] { 1.5m, 100m });
+
+// message.Parameters                -> ["1.5", "100"], never "1,5"
+// message.NamedParameters["amount"] -> 1.5m, the raw decimal
 ```
 
-String input to a numeric, date or time parameter is parsed with the invariant culture too, so `"1.5"` is a
-valid decimal on every server. ISO 8601 dates and times (`"2026-12-08"`, `"2026-12-08T14:30:00"`) are
-accepted everywhere. A string value is kept exactly as you passed it.
+Values that are not `IFormattable`, such as records, tuples and anonymous objects, use their own
+`ToString()`, which may still follow the current culture. A string value is kept exactly as you passed it.
+
+String input to a numeric, date, time or time-span parameter must be in the invariant format. ISO 8601
+dates and times (`"2026-12-08"`, `"2026-12-08T14:30:00"`) and `"1.5"` are accepted on every server.
+Strings in a culture's own format fail validation, and `Create` throws `ArgumentException` for them:
+a day-first date such as `"25/12/2026"`, a comma-decimal number with grouping such as `"1.234,5"`, or a
+comma-fraction time span such as `"01:30:00,5"`. Invariant number parsing allows thousands separators, so
+`"1,5"` passes a decimal parameter (as 15) and is kept as `"1,5"`.
 
 If your translator shows numbers or dates in the reader's language, format the raw values in
-`NamedParameters` with the target culture instead of using `Parameters`:
+`NamedParameters` with `CultureInfo.CurrentCulture` instead of using `Parameters`. Request localization
+sets `CurrentCulture` per request; `CurrentUICulture` only picks the resource strings.
 
 ```c#
-var culture = CultureInfo.CurrentUICulture;
 var args = message.KeyDefinition.Parameters
-    .Select(p => message.NamedParameters[p.Name])
+    .Select(p => message.NamedParameters.GetValueOrDefault(p.Name))
     .ToArray();
-var text = string.Format(culture, template, args);
+var text = string.Format(CultureInfo.CurrentCulture, template, args);
 ```
 
-Before 11.1.0, `Parameters` used the creating thread's `CurrentCulture`.
+Before 11.1.0, `Parameters` used the creating thread's `CurrentCulture`, and string input was parsed with it.
 
 ### Matching on Keys
 
@@ -587,7 +597,7 @@ definition re-created in a test matches one declared in production code.
 
 ### Lenient Creation
 
-`CreateLenient` bypasses parameter type validation. Parameters are converted to strings with the invariant culture, and `null` becomes an empty string.
+`CreateLenient` bypasses parameter type validation. Parameters are converted to strings: `IFormattable` values with the invariant culture, other values with their own `ToString()`, and `null` becomes an empty string.
 
 ```c#
 // Scenario: bridging with external validation systems that provide arbitrary error data
