@@ -67,36 +67,36 @@ namespace JV.ResultUtilities.Extensions
             => message.KeyDefinition?.Key ?? message.TranslationKey;
         
         /// <summary>
-        /// Combines multiple results into one result
+        /// Combines multiple results into one result carrying every message, in order.
+        /// Runs in one pass and builds a single result, however many inputs there are.
         /// </summary>
-        /// <param name="results"></param>
-        /// <returns></returns>
         public static Result MergeResults(this IEnumerable<Result> results)
-            => results.Aggregate(Result.Ok(), (result1, result2) => result1.Merge(result2));
+            => Result.Create(results.SelectMany(result => result.ValidationMessages));
 
         /// <summary>
-        /// Combines multiple results into a result containing all values
+        /// Combines multiple results into a result containing all values, in order. Fails with every
+        /// message from every failed input when any input failed. Runs in one pass.
         /// </summary>
-        /// <typeparam name="T"></typeparam>
-        /// <param name="results"></param>
-        /// <returns></returns>
         public static Result<IEnumerable<T>> MergeResults<T>(this IEnumerable<Result<T>> results)
-            => results.Aggregate(Result.Ok(Enumerable.Empty<T>()), Merge);
+        {
+            ArgumentNullException.ThrowIfNull(results);
+            var merger = new ValueMerger<T>();
+            foreach (var result in results)
+                merger.Add(result);
+
+            return merger.ToResult();
+        }
 
         /// <summary>
-        /// Combines multiple asynchronous results into a asynchronous result containing all values
+        /// Awaits each task in order and combines the results into one result carrying every message.
         /// </summary>
         public static async Task<Result> MergeResults(this IEnumerable<Task<Result>> resultTasks)
         {
-            var mergedResult = Result.Ok();
-
+            var messages = new List<ValidationMessage.ValidationMessage>();
             foreach (var resultTask in resultTasks)
-            {
-                var result = await resultTask;
-                mergedResult = mergedResult.Merge(result);
-            }
+                messages.AddRange((await resultTask).ValidationMessages);
 
-            return mergedResult;
+            return Result.Create(messages);
         }
 
         /// <summary>
@@ -134,37 +134,46 @@ namespace JV.ResultUtilities.Extensions
         }
 
         /// <summary>
-        /// Combines a result with multiple values and a result with single value into a result containing all values
+        /// Awaits each task in order and combines the results into a result containing all values.
+        /// Fails with every message from every failed input when any input failed.
         /// </summary>
-        /// <typeparam name="T"></typeparam>
-        /// <param name="result"></param>
-        /// <param name="nextResult"></param>
-        /// <returns></returns>
-        private static Result<IEnumerable<T>> Merge<T>(this Result<IEnumerable<T>> result, Result<T> nextResult)
+        public static async Task<Result<IEnumerable<T>>> MergeResults<T>(this IEnumerable<Task<Result<T>>> results)
         {
-            if (result.IsFailure || nextResult.IsFailure)
-                return Result.Create(result.ValidationMessages.Concat(nextResult.ValidationMessages));
+            var merger = new ValueMerger<T>();
+            foreach (var result in results)
+                merger.Add(await result);
 
-            return Result.Ok(result.Value.Append(nextResult.Value));
+            return merger.ToResult();
         }
 
         /// <summary>
-        /// Combines multiple asynchronous results into a asynchronous result containing all values
+        /// Collects values and messages in one pass, so merging costs time linear in the number of
+        /// results and messages. Stops keeping values once a failure makes them unreachable.
         /// </summary>
-        /// <typeparam name="T"></typeparam>
-        /// <param name="results"></param>
-        /// <returns></returns>
-        public static async Task<Result<IEnumerable<T>>> MergeResults<T>(this IEnumerable<Task<Result<T>>> results)
+        private sealed class ValueMerger<T>
         {
-            Result<IEnumerable<T>> mergedResult = Result.Ok(Enumerable.Empty<T>());
+            private readonly List<T> _values = [];
+            private readonly List<ValidationMessage.ValidationMessage> _messages = [];
 
-            foreach (var result in results)
+            public void Add(Result<T> result)
             {
-                var awaitedResult = await result;
-                mergedResult = Merge(mergedResult, awaitedResult);
+                if (result.IsFailure)
+                {
+                    _messages.AddRange(result.ValidationMessages);
+                    return;
+                }
+
+                if (_messages.Count == 0)
+                    _values.Add(result.Value);
             }
 
-            return mergedResult;
+            public Result<IEnumerable<T>> ToResult()
+            {
+                if (_messages.Count > 0)
+                    return Result.Create<IEnumerable<T>>(default!, _messages);
+
+                return Result.Ok<IEnumerable<T>>(_values.AsReadOnly());
+            }
         }
 
         public static Result<T> Ensure<T>(this Result<T> result,
