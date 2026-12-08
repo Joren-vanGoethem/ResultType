@@ -14,91 +14,84 @@ namespace JV.ResultUtilities.Extensions;
 /// </summary>
 public static class ResultCollectionExtensions
 {
-    // Transform a collection where any failure fails the entire operation
-    public static Result<IEnumerable<TResult>> TraverseAll<T, TResult>(
-        this IEnumerable<T> source,
-        Func<T, Result<TResult>> transform)
-        => Partition(source, transform).ToAllOrNothing();
-
-    public static Task<Result<IEnumerable<TResult>>> TraverseAllAsync<T, TResult>(
-        this IEnumerable<T> source,
-        Func<T, Task<Result<TResult>>> transform)
-        => source.TraverseAllAsync((item, _) => transform(item), CancellationToken.None);
-
-    public static async Task<Result<IEnumerable<TResult>>> TraverseAllAsync<T, TResult>(
-        this IEnumerable<T> source,
-        Func<T, CancellationToken, Task<Result<TResult>>> transform,
-        CancellationToken cancellationToken)
-        => Partition(await RunSequentiallyAsync(source, transform, cancellationToken)).ToAllOrNothing();
-
-    /// <summary>
-    /// Runs all transforms in parallel and collects all errors.
-    /// </summary>
-    public static async Task<Result<IEnumerable<TResult>>> TraverseAllParallelAsync<T, TResult>(
-        this IEnumerable<T> source,
-        Func<T, Task<Result<TResult>>> transform)
+    extension<T>(IEnumerable<T> source)
     {
-        ArgumentNullException.ThrowIfNull(source);
-        ArgumentNullException.ThrowIfNull(transform);
-        return await source.TraverseAllParallelAsync((item, _) => transform(item), CancellationToken.None);
+        // Transform a collection where any failure fails the entire operation
+        public Result<IEnumerable<TResult>> TraverseAll<TResult>(
+            Func<T, Result<TResult>> transform)
+            => Partition(source, transform).ToAllOrNothing();
+
+        public Task<Result<IEnumerable<TResult>>> TraverseAllAsync<TResult>(
+            Func<T, Task<Result<TResult>>> transform)
+            => source.TraverseAllAsync((item, _) => transform(item), CancellationToken.None);
+
+        public async Task<Result<IEnumerable<TResult>>> TraverseAllAsync<TResult>(
+            Func<T, CancellationToken, Task<Result<TResult>>> transform,
+            CancellationToken cancellationToken)
+            => Partition(await RunSequentiallyAsync(source, transform, cancellationToken)).ToAllOrNothing();
+
+        /// <summary>
+        /// Runs all transforms in parallel and collects all errors.
+        /// </summary>
+        public async Task<Result<IEnumerable<TResult>>> TraverseAllParallelAsync<TResult>(
+            Func<T, Task<Result<TResult>>> transform)
+        {
+            ArgumentNullException.ThrowIfNull(source);
+            ArgumentNullException.ThrowIfNull(transform);
+            return await source.TraverseAllParallelAsync((item, _) => transform(item), CancellationToken.None);
+        }
+
+        /// <summary>
+        /// Runs all transforms in parallel, each receiving <paramref name="cancellationToken"/>, and collects all errors.
+        /// </summary>
+        public async Task<Result<IEnumerable<TResult>>> TraverseAllParallelAsync<TResult>(
+            Func<T, CancellationToken, Task<Result<TResult>>> transform,
+            CancellationToken cancellationToken)
+            => Partition(await RunInParallelAsync(source, transform, cancellationToken)).ToAllOrNothing();
+
+        /// <summary>
+        /// Transforms items, returning successful values and collecting validation errors from failures.
+        /// </summary>
+        public (Result<IEnumerable<TResult>> Results, IEnumerable<ValidationMessage.ValidationMessage> Errors) TraversePartialWithErrors<TResult>(
+            Func<T, Result<TResult>> transform)
+            => Partition(source, transform).ToPartial();
+
+        /// <summary>
+        /// Transforms items asynchronously, returning successful values and collecting validation errors from failures.
+        /// </summary>
+        public Task<(Result<IEnumerable<TResult>> Results, IEnumerable<ValidationMessage.ValidationMessage> Errors)> TraversePartialWithErrorsAsync<TResult>(
+            Func<T, Task<Result<TResult>>> transform)
+            => source.TraversePartialWithErrorsAsync((item, _) => transform(item), CancellationToken.None);
+
+        /// <summary>
+        /// Transforms items asynchronously, each receiving <paramref name="cancellationToken"/>, returning
+        /// successful values and collecting validation errors from failures.
+        /// </summary>
+        public async Task<(Result<IEnumerable<TResult>> Results, IEnumerable<ValidationMessage.ValidationMessage> Errors)> TraversePartialWithErrorsAsync<TResult>(
+            Func<T, CancellationToken, Task<Result<TResult>>> transform,
+            CancellationToken cancellationToken)
+            => Partition(await RunSequentiallyAsync(source, transform, cancellationToken)).ToPartial();
+
+        /// <summary>
+        /// Transforms items asynchronously in parallel, returning successful values and collecting validation errors from failures.
+        /// </summary>
+        public async Task<(Result<IEnumerable<TResult>> Results, IEnumerable<ValidationMessage.ValidationMessage> Errors)> TraversePartialWithErrorsParallelAsync<TResult>(
+            Func<T, Task<Result<TResult>>> transform)
+        {
+            ArgumentNullException.ThrowIfNull(source);
+            ArgumentNullException.ThrowIfNull(transform);
+            return await source.TraversePartialWithErrorsParallelAsync((item, _) => transform(item), CancellationToken.None);
+        }
+
+        /// <summary>
+        /// Transforms items asynchronously in parallel, each receiving <paramref name="cancellationToken"/>,
+        /// returning successful values and collecting validation errors from failures.
+        /// </summary>
+        public async Task<(Result<IEnumerable<TResult>> Results, IEnumerable<ValidationMessage.ValidationMessage> Errors)> TraversePartialWithErrorsParallelAsync<TResult>(
+            Func<T, CancellationToken, Task<Result<TResult>>> transform,
+            CancellationToken cancellationToken)
+            => Partition(await RunInParallelAsync(source, transform, cancellationToken)).ToPartial();
     }
-
-    /// <summary>
-    /// Runs all transforms in parallel, each receiving <paramref name="cancellationToken"/>, and collects all errors.
-    /// </summary>
-    public static async Task<Result<IEnumerable<TResult>>> TraverseAllParallelAsync<T, TResult>(
-        this IEnumerable<T> source,
-        Func<T, CancellationToken, Task<Result<TResult>>> transform,
-        CancellationToken cancellationToken)
-        => Partition(await RunInParallelAsync(source, transform, cancellationToken)).ToAllOrNothing();
-
-    /// <summary>
-    /// Transforms items, returning successful values and collecting validation errors from failures.
-    /// </summary>
-    public static (Result<IEnumerable<TResult>> Results, IEnumerable<ValidationMessage.ValidationMessage> Errors) TraversePartialWithErrors<T, TResult>(
-        this IEnumerable<T> source,
-        Func<T, Result<TResult>> transform)
-        => Partition(source, transform).ToPartial();
-
-    /// <summary>
-    /// Transforms items asynchronously, returning successful values and collecting validation errors from failures.
-    /// </summary>
-    public static Task<(Result<IEnumerable<TResult>> Results, IEnumerable<ValidationMessage.ValidationMessage> Errors)> TraversePartialWithErrorsAsync<T, TResult>(
-        this IEnumerable<T> source,
-        Func<T, Task<Result<TResult>>> transform)
-        => source.TraversePartialWithErrorsAsync((item, _) => transform(item), CancellationToken.None);
-
-    /// <summary>
-    /// Transforms items asynchronously, each receiving <paramref name="cancellationToken"/>, returning
-    /// successful values and collecting validation errors from failures.
-    /// </summary>
-    public static async Task<(Result<IEnumerable<TResult>> Results, IEnumerable<ValidationMessage.ValidationMessage> Errors)> TraversePartialWithErrorsAsync<T, TResult>(
-        this IEnumerable<T> source,
-        Func<T, CancellationToken, Task<Result<TResult>>> transform,
-        CancellationToken cancellationToken)
-        => Partition(await RunSequentiallyAsync(source, transform, cancellationToken)).ToPartial();
-
-    /// <summary>
-    /// Transforms items asynchronously in parallel, returning successful values and collecting validation errors from failures.
-    /// </summary>
-    public static async Task<(Result<IEnumerable<TResult>> Results, IEnumerable<ValidationMessage.ValidationMessage> Errors)> TraversePartialWithErrorsParallelAsync<T, TResult>(
-        this IEnumerable<T> source,
-        Func<T, Task<Result<TResult>>> transform)
-    {
-        ArgumentNullException.ThrowIfNull(source);
-        ArgumentNullException.ThrowIfNull(transform);
-        return await source.TraversePartialWithErrorsParallelAsync((item, _) => transform(item), CancellationToken.None);
-    }
-
-    /// <summary>
-    /// Transforms items asynchronously in parallel, each receiving <paramref name="cancellationToken"/>,
-    /// returning successful values and collecting validation errors from failures.
-    /// </summary>
-    public static async Task<(Result<IEnumerable<TResult>> Results, IEnumerable<ValidationMessage.ValidationMessage> Errors)> TraversePartialWithErrorsParallelAsync<T, TResult>(
-        this IEnumerable<T> source,
-        Func<T, CancellationToken, Task<Result<TResult>>> transform,
-        CancellationToken cancellationToken)
-        => Partition(await RunInParallelAsync(source, transform, cancellationToken)).ToPartial();
 
     private static async Task<List<Result<TResult>>> RunSequentiallyAsync<T, TResult>(
         IEnumerable<T> source,
