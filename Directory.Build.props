@@ -1,0 +1,6 @@
+<Project>
+  <!-- Keep the build at zero warnings: a new warning fails the build instead of scrolling past. -->
+  <PropertyGroup>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+  </PropertyGroup>
+</Project>

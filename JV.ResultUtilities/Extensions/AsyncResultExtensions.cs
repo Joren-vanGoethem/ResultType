@@ -12,7 +12,7 @@ public static class AsyncResultExtensions
     {
         var result = await resultTask;
         if (result.IsFailure)
-            return Result.Create<TResult>(default, result.ValidationMessages);
+            return Result.Fail<TResult>(result);
 
         var mappedValue = await mapper(result.Value);
         return Result.Ok(mappedValue);
@@ -25,7 +25,7 @@ public static class AsyncResultExtensions
         var result = await resultTask;
         return result.IsSuccessful
             ? await binder(result.Value)
-            : Result.Create<TResult>(default, result.ValidationMessages);
+            : Result.Fail<TResult>(result);
     }
 
     /// <summary>
@@ -36,7 +36,7 @@ public static class AsyncResultExtensions
         Func<TValue, Task<TResult>> mapper)
     {
         if (result.IsFailure)
-            return Result.Create<TResult>(default, result.ValidationMessages);
+            return Result.Fail<TResult>(result);
 
         var mappedValue = await mapper(result.Value);
         return Result.Ok(mappedValue);
@@ -51,7 +51,7 @@ public static class AsyncResultExtensions
     {
         return result.IsSuccessful
             ? await binder(result.Value)
-            : Result.Create<TResult>(default, result.ValidationMessages);
+            : Result.Fail<TResult>(result);
     }
 
     /// <summary>
@@ -64,7 +64,7 @@ public static class AsyncResultExtensions
         var result = await resultTask;
         return result.IsSuccessful
             ? binder(result.Value)
-            : Result.Create<TResult>(default, result.ValidationMessages);
+            : Result.Fail<TResult>(result);
     }
 
     /// <summary>
@@ -77,7 +77,7 @@ public static class AsyncResultExtensions
         var result = await resultTask;
         return result.IsSuccessful
             ? Result.Ok(mapper(result.Value))
-            : Result.Create<TResult>(default, result.ValidationMessages);
+            : Result.Fail<TResult>(result);
     }
 
     public static async Task<TResult> MatchAsync<TValue, TResult>(

@@ -231,7 +231,7 @@ public class ResultTransformationExtensionsTests
     {
         // Arrange
         var errorMessage = ValidationMessage.Create(_errorKey, "Test error");
-        var failedResult = Result.Create<string>(default, new[] { errorMessage });
+        var failedResult = Result.Create<string>(default!, new[] { errorMessage });
         var onSuccessCalled = false;
         var onFailureCalled = false;
 
@@ -282,7 +282,7 @@ public class ResultTransformationExtensionsTests
     {
         // Arrange
         var errorMessage = ValidationMessage.Create(_errorKey, "Test error");
-        var failedResult = Result.Create<string>(default, new[] { errorMessage });
+        var failedResult = Result.Create<string>(default!, new[] { errorMessage });
 
         // Act & Assert
         Assert.Throws<InvalidOperationException>(() =>

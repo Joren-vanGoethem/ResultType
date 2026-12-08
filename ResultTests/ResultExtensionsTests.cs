@@ -268,6 +268,8 @@ namespace ResultTests
             Assert.Single(ensuredResult.ValidationMessages);
         }
 
+        // These tests cover the obsolete Filter alias on purpose until it is removed; Ensure has its own tests.
+#pragma warning disable CS0618
         [Fact]
         public void Filter_WithPredicateTrue_ReturnsOriginalResult()
         {
@@ -295,6 +297,7 @@ namespace ResultTests
             Assert.True(filteredResult.IsFailure);
             Assert.Single(filteredResult.ValidationMessages);
         }
+#pragma warning restore CS0618
 
         [Fact]
         public void Do_WithSuccessfulResult_ExecutesAction()

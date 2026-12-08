@@ -106,11 +106,10 @@ public class AsyncResultExtensionsTests
 
         // Act & Assert
         await Assert.ThrowsAsync<InvalidOperationException>(async () =>
-            await successResult.MapAsync(async value =>
+            await successResult.MapAsync<int, int>(async _ =>
             {
                 await Task.Delay(1);
                 throw new InvalidOperationException("Mapper failed");
-                return value; // just to help intellisense with type inference
             }));
     }
 
@@ -206,11 +205,10 @@ public class AsyncResultExtensionsTests
 
         // Act & Assert
         await Assert.ThrowsAsync<InvalidOperationException>(async () =>
-            await successResult.BindAsync(async value =>
+            await successResult.BindAsync<int, int>(async _ =>
             {
                 await Task.Delay(1);
                 throw new InvalidOperationException("Binder failed");
-                return Result.Create(value, []); // just to help intellisense with type inference
             }));
     }
 
@@ -262,7 +260,7 @@ public class AsyncResultExtensionsTests
     {
         // Arrange
         var errorMessage = ValidationMessage.Create(_errorKey, "Test error");
-        var failedResult = Task.FromResult(Result.Create<string>(default, new[] { errorMessage }));
+        var failedResult = Task.FromResult(Result.Create<string>(default!, new[] { errorMessage }));
         var onSuccessCalled = false;
         var onFailureCalled = false;
 
@@ -396,7 +394,7 @@ public class AsyncResultExtensionsTests
     {
         // Arrange
         var errorMessage = ValidationMessage.Create(_errorKey, "Test error");
-        var failedResult = Result.Create<string>(default, new[] { errorMessage });
+        var failedResult = Result.Create<string>(default!, new[] { errorMessage });
         var onSuccessCalled = false;
         var onFailureCalled = false;
 
@@ -526,7 +524,7 @@ public class AsyncResultExtensionsTests
     {
         // Arrange
         var errorMessage = ValidationMessage.Create(_errorKey, "Test error");
-        var failedResult = Task.FromResult(Result.Create<string>(default, new[] { errorMessage }));
+        var failedResult = Task.FromResult(Result.Create<string>(default!, new[] { errorMessage }));
 
         // Act & Assert
         await Assert.ThrowsAsync<InvalidOperationException>(async () =>

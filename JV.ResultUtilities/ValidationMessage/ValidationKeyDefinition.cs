@@ -99,7 +99,7 @@ namespace JV.ResultUtilities.ValidationMessage
             return new ValidationKeyDefinition(key, key, parameters);
         }
 
-        public bool ValidateParameters(object parameters)
+        public bool ValidateParameters(object? parameters)
         {
             if (parameters == null)
                 return Parameters.All(p => p.DefaultValue != null && p.ValidateValue(p.DefaultValue));
@@ -212,7 +212,7 @@ namespace JV.ResultUtilities.ValidationMessage
             return false;
         }
 
-        public string[] FormatParameters(object parameters)
+        public string[] FormatParameters(object? parameters)
         {
             var values = ResolveParameterValues(parameters);
             var result = new string[values.Length];
@@ -232,7 +232,7 @@ namespace JV.ResultUtilities.ValidationMessage
         /// </summary>
         public object?[] ResolveParameterValues(object? parameters)
         {
-            if (!ValidateParameters(parameters!))
+            if (!ValidateParameters(parameters))
                 throw new ArgumentException("Parameters do not match the required definition", nameof(parameters));
 
             var result = new object?[Parameters.Count];

@@ -14,7 +14,7 @@ namespace JV.ResultUtilities.ValidationMessage
         /// The original typed parameter values before string formatting.
         /// Null when parameters were not preserved (e.g., lenient creation with no params).
         /// </summary>
-        public object[]? RawParameters { get; }
+        public object?[]? RawParameters { get; }
 
         /// <summary>
         /// The raw parameter values keyed by the parameter names declared on <see cref="KeyDefinition"/>,
@@ -25,7 +25,7 @@ namespace JV.ResultUtilities.ValidationMessage
         /// </summary>
         public IReadOnlyDictionary<string, object?> NamedParameters { get; }
 
-        protected ValidationMessage(ValidationKeyDefinition keyDefinition, object parameters)
+        protected ValidationMessage(ValidationKeyDefinition keyDefinition, object? parameters)
         {
             if (keyDefinition == null) throw new ArgumentNullException(nameof(keyDefinition));
             if (!keyDefinition.ValidateParameters(parameters))
@@ -53,7 +53,7 @@ namespace JV.ResultUtilities.ValidationMessage
 
         private readonly record struct LenientMarker;
 
-        private ValidationMessage(ValidationKeyDefinition keyDefinition, object[]? rawParameters, LenientMarker _)
+        private ValidationMessage(ValidationKeyDefinition keyDefinition, object?[]? rawParameters, LenientMarker _)
         {
             if (keyDefinition == null) throw new ArgumentNullException(nameof(keyDefinition));
 
@@ -83,12 +83,12 @@ namespace JV.ResultUtilities.ValidationMessage
             return named;
         }
 
-        public static ValidationMessage Create(ValidationKeyDefinition keyDefinition, object parameters)
+        public static ValidationMessage Create(ValidationKeyDefinition keyDefinition, object? parameters)
         {
             return new ValidationMessage(keyDefinition, parameters);
         }
 
-        public static ValidationMessage Create(ValidationKeyDefinition keyDefinition, params object[] parameters)
+        public static ValidationMessage Create(ValidationKeyDefinition keyDefinition, params object?[]? parameters)
         {
             return new ValidationMessage(keyDefinition, parameters);
         }
@@ -97,7 +97,7 @@ namespace JV.ResultUtilities.ValidationMessage
         /// Creates a ValidationMessage without parameter type validation.
         /// Parameters are converted to strings via ToString().
         /// </summary>
-        public static ValidationMessage CreateLenient(ValidationKeyDefinition keyDefinition, params object[] parameters)
+        public static ValidationMessage CreateLenient(ValidationKeyDefinition keyDefinition, params object?[]? parameters)
         {
             return new ValidationMessage(keyDefinition, parameters, default(LenientMarker));
         }
