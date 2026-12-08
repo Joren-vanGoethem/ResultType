@@ -1,4 +1,5 @@
 using System;
+using System.Threading;
 using System.Threading.Tasks;
 using JV.ResultUtilities.ValidationMessage;
 using JV.ResultUtilities.ValidationPipeline;
@@ -28,48 +29,43 @@ public class RuleBuilder<T, TProperty>
         ValidationKeyDefinition defaultKey,
         Func<T, object?>? defaultParametersFactory)
     {
-        var config = new RuleConfig(defaultKey.WithFieldName(PropertyName), defaultParametersFactory);
-        _lastRuleConfig = config;
-
+        var config = StartRule(defaultKey, defaultParametersFactory);
         _pipeline.AddRule(instance =>
         {
-            var value = _accessor(instance);
-            if (predicate(value))
+            if (predicate(_accessor(instance)))
                 return Result.Ok();
 
-            var parameters = config.ParametersFactory?.Invoke(instance);
-            return parameters is not null
-                ? Result.Error(config.Key, parameters)
-                : Result.Error(config.Key);
+            return config.ToFailure(instance);
         });
 
         return this;
     }
 
     /// <summary>
-    /// Adds an asynchronous validation rule to the pipeline.
+    /// Adds an asynchronous validation rule to the pipeline. The predicate receives the token
+    /// passed to <c>ValidateAsync</c>.
     /// </summary>
     internal RuleBuilder<T, TProperty> AddAsyncRule(
-        Func<TProperty, Task<bool>> predicate,
+        Func<TProperty, CancellationToken, Task<bool>> predicate,
         ValidationKeyDefinition defaultKey,
         Func<T, object?>? defaultParametersFactory)
     {
-        var config = new RuleConfig(defaultKey.WithFieldName(PropertyName), defaultParametersFactory);
-        _lastRuleConfig = config;
-
-        _pipeline.AddRule(async instance =>
+        var config = StartRule(defaultKey, defaultParametersFactory);
+        _pipeline.AddRule(async (instance, cancellationToken) =>
         {
-            var value = _accessor(instance);
-            if (await predicate(value))
+            if (await predicate(_accessor(instance), cancellationToken))
                 return Result.Ok();
 
-            var parameters = config.ParametersFactory?.Invoke(instance);
-            return parameters is not null
-                ? Result.Error(config.Key, parameters)
-                : Result.Error(config.Key);
+            return config.ToFailure(instance);
         });
 
         return this;
+    }
+
+    private RuleConfig StartRule(ValidationKeyDefinition defaultKey, Func<T, object?>? defaultParametersFactory)
+    {
+        _lastRuleConfig = new RuleConfig(defaultKey.WithFieldName(PropertyName), defaultParametersFactory);
+        return _lastRuleConfig;
     }
 
     /// <summary>
@@ -84,6 +80,16 @@ public class RuleBuilder<T, TProperty>
     /// Validates using a custom asynchronous predicate. Uses default "Validation.Predicate" key.
     /// </summary>
     public RuleBuilder<T, TProperty> MustAsync(Func<TProperty, Task<bool>> predicate)
+    {
+        return MustAsync((value, _) => predicate(value));
+    }
+
+    /// <summary>
+    /// Validates using a custom asynchronous predicate that receives the token passed to
+    /// <c>ValidateAsync</c>, so a database or HTTP lookup can stop when the caller cancels.
+    /// Uses default "Validation.Predicate" key.
+    /// </summary>
+    public RuleBuilder<T, TProperty> MustAsync(Func<TProperty, CancellationToken, Task<bool>> predicate)
     {
         return AddAsyncRule(predicate, BuiltInValidationKeys.Predicate, _ => PropertyName);
     }
@@ -121,5 +127,13 @@ public class RuleBuilder<T, TProperty>
     {
         public ValidationKeyDefinition Key { get; set; } = key;
         public Func<T, object?>? ParametersFactory { get; set; } = parametersFactory;
+
+        public Result ToFailure(T instance)
+        {
+            var parameters = ParametersFactory?.Invoke(instance);
+            return parameters is not null
+                ? Result.Error(Key, parameters)
+                : Result.Error(Key);
+        }
     }
 }

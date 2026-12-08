@@ -60,3 +60,20 @@ The body:
 fallback returns the key. `message.Parameters` is formatted with the invariant culture (`1.5`, never `1,5`). To show numbers or dates in the reader's language, format the raw values in `message.NamedParameters` with `CultureInfo.CurrentCulture`. `ValidateModelFilter` runs every registered `IValidator` against matching
 action arguments before the action and throws the same `ResultException`, so request-shape and
 business-rule failures share one wire shape.
+
+The filter passes `HttpContext.RequestAborted` to each validator, so a `MustAsync` rule that takes the
+token stops when the client disconnects:
+
+```csharp
+public sealed class CreateUserValidator : AbstractValidator<CreateUserRequest>
+{
+    public CreateUserValidator(IUserRepository users)
+    {
+        RuleFor(x => x.Email).MustAsync(async (email, ct) => !await users.EmailTakenAsync(email, ct));
+    }
+}
+```
+
+An aborted request makes validation throw `OperationCanceledException`, and the action does not run.
+If you implement `IValidator` yourself, implement `ValidateObjectAsync(object, CancellationToken)`; the
+token-less `ValidateObjectAsync(object)` is a default interface method that calls it.

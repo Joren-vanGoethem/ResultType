@@ -9,6 +9,8 @@ namespace JV.ResultUtilities.AspNetCore;
 /// the action executes. A failure throws <see cref="ResultException"/>, which
 /// <see cref="ResultExceptionHandler"/> turns into the same problem body a domain failure gets — so
 /// request-shape errors and business-rule errors are one shape on the wire, and both are translated.
+/// Validation receives <see cref="Microsoft.AspNetCore.Http.HttpContext.RequestAborted"/>, so asynchronous
+/// rules stop when the client disconnects.
 /// </summary>
 public sealed class ValidateModelFilter(IEnumerable<IValidator> validators) : IAsyncActionFilter
 {
@@ -24,7 +26,7 @@ public sealed class ValidateModelFilter(IEnumerable<IValidator> validators) : IA
             if (!_validatorMap.TryGetValue(argument.GetType(), out var validator))
                 continue;
 
-            var result = await validator.ValidateObjectAsync(argument);
+            var result = await validator.ValidateObjectAsync(argument, context.HttpContext.RequestAborted);
 
             if (result.IsFailure)
                 throw new ResultException(result.ValidationMessages);

@@ -1,5 +1,6 @@
 using System;
 using System.Linq.Expressions;
+using System.Threading;
 using System.Threading.Tasks;
 using JV.ResultUtilities.ValidationPipeline;
 
@@ -34,11 +35,18 @@ public abstract class AbstractValidator<T> : IValidator
 
     public Task<Result<T>> ValidateAsync(T instance) => _pipeline.ValidateAsync(instance);
 
+    /// <summary>
+    /// Validates the instance; <paramref name="cancellationToken"/> reaches every <c>MustAsync</c> rule.
+    /// </summary>
+    public Task<Result<T>> ValidateAsync(T instance, CancellationToken cancellationToken)
+        => _pipeline.ValidateAsync(instance, cancellationToken);
+
     Type IValidator.ValidatedType => typeof(T);
 
     ResultType IValidator.ValidateObject(object instance) => Validate((T)instance);
 
-    async Task<ResultType> IValidator.ValidateObjectAsync(object instance) => await ValidateAsync((T)instance);
+    async Task<ResultType> IValidator.ValidateObjectAsync(object instance, CancellationToken cancellationToken)
+        => await ValidateAsync((T)instance, cancellationToken);
 
     private static string ExtractPropertyName<TProperty>(Expression<Func<T, TProperty>> expression)
     {

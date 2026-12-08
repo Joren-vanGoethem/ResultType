@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using JV.ResultUtilities.Exceptions;
 using JV.ResultUtilities.ValidationMessage;
@@ -204,20 +205,30 @@ namespace JV.ResultUtilities.Extensions
             return result;
         }
 
-        public static async Task<Result<T>> DoAsync<T>(this Result<T> result, Func<T, Task> action)
+        public static Task<Result<T>> DoAsync<T>(this Result<T> result, Func<T, Task> action)
+            => result.DoAsync((value, _) => action(value), CancellationToken.None);
+
+        /// <summary>
+        /// Runs <paramref name="action"/> with <paramref name="cancellationToken"/> when the result succeeded.
+        /// Throws <see cref="OperationCanceledException"/> instead of running it once the token is cancelled.
+        /// </summary>
+        public static async Task<Result<T>> DoAsync<T>(this Result<T> result, Func<T, CancellationToken, Task> action,
+            CancellationToken cancellationToken)
         {
-            if (result.IsSuccessful)
-                await action(result.Value);
+            if (result.IsFailure)
+                return result;
+
+            cancellationToken.ThrowIfCancellationRequested();
+            await action(result.Value, cancellationToken);
             return result;
         }
 
-        public static async Task<Result<T>> DoAsync<T>(this Task<Result<T>> resultTask, Func<T, Task> action)
-        {
-            var result = await resultTask;
-            if (result.IsSuccessful)
-                await action(result.Value);
-            return result;
-        }
+        public static Task<Result<T>> DoAsync<T>(this Task<Result<T>> resultTask, Func<T, Task> action)
+            => resultTask.DoAsync((value, _) => action(value), CancellationToken.None);
+
+        public static async Task<Result<T>> DoAsync<T>(this Task<Result<T>> resultTask,
+            Func<T, CancellationToken, Task> action, CancellationToken cancellationToken)
+            => await (await resultTask).DoAsync(action, cancellationToken);
 
         public static async Task<Result<T>> Do<T>(this Task<Result<T>> resultTask, Action<T> action)
         {
