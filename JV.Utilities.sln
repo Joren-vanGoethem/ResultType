@@ -16,6 +16,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "JV.ResultUtilities.AspNetCo
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AspNetCoreTests", "AspNetCoreTests\AspNetCoreTests.csproj", "{589CAF0D-4FFC-4618-BD2B-F17065E4248C}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "JV.ResultUtilities.Benchmarks", "JV.ResultUtilities.Benchmarks\JV.ResultUtilities.Benchmarks.csproj", "{BE7F0C7C-3BEB-4598-88E5-C8CCC28C021E}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -98,6 +100,18 @@ Global
 		{589CAF0D-4FFC-4618-BD2B-F17065E4248C}.Release|x64.Build.0 = Release|Any CPU
 		{589CAF0D-4FFC-4618-BD2B-F17065E4248C}.Release|x86.ActiveCfg = Release|Any CPU
 		{589CAF0D-4FFC-4618-BD2B-F17065E4248C}.Release|x86.Build.0 = Release|Any CPU
+		{BE7F0C7C-3BEB-4598-88E5-C8CCC28C021E}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{BE7F0C7C-3BEB-4598-88E5-C8CCC28C021E}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{BE7F0C7C-3BEB-4598-88E5-C8CCC28C021E}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{BE7F0C7C-3BEB-4598-88E5-C8CCC28C021E}.Debug|x64.Build.0 = Debug|Any CPU
+		{BE7F0C7C-3BEB-4598-88E5-C8CCC28C021E}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{BE7F0C7C-3BEB-4598-88E5-C8CCC28C021E}.Debug|x86.Build.0 = Debug|Any CPU
+		{BE7F0C7C-3BEB-4598-88E5-C8CCC28C021E}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{BE7F0C7C-3BEB-4598-88E5-C8CCC28C021E}.Release|Any CPU.Build.0 = Release|Any CPU
+		{BE7F0C7C-3BEB-4598-88E5-C8CCC28C021E}.Release|x64.ActiveCfg = Release|Any CPU
+		{BE7F0C7C-3BEB-4598-88E5-C8CCC28C021E}.Release|x64.Build.0 = Release|Any CPU
+		{BE7F0C7C-3BEB-4598-88E5-C8CCC28C021E}.Release|x86.ActiveCfg = Release|Any CPU
+		{BE7F0C7C-3BEB-4598-88E5-C8CCC28C021E}.Release|x86.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE

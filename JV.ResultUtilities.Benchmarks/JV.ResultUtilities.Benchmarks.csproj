@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+    <PropertyGroup>
+        <OutputType>Exe</OutputType>
+        <TargetFramework>net11.0</TargetFramework>
+        <ImplicitUsings>enable</ImplicitUsings>
+        <Nullable>enable</Nullable>
+        <LangVersion>15</LangVersion>
+        <IsPackable>false</IsPackable>
+    </PropertyGroup>
+
+    <!-- This project does not map RuntimeAsync to the compiler feature: the benchmark code itself
+         stays on compiler state machines, so only the library under test changes between jobs. -->
+    <ItemGroup>
+        <!-- 0.15.8, the latest stable, has no .NET 11 runtime moniker and fails at startup on net11.0. -->
+        <PackageReference Include="BenchmarkDotNet" Version="0.16.0-preview.2" />
+    </ItemGroup>
+
+    <ItemGroup>
+        <ProjectReference Include="..\JV.ResultUtilities\JV.ResultUtilities.csproj" />
+    </ItemGroup>
+
+</Project>
