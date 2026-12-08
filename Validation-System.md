@@ -204,6 +204,12 @@ var keyDefinition = ValidationKeyDefinition
     .WithUriParameter("website");
 ```
 
+`WithPhoneNumberParameter` accepts a string of at least 8 characters that holds only the digits 0–9, `+`,
+`-`, whitespace and parentheses, such as `"+32 470 12 34 56"` or `"(02) 123-4567"`. No digit is required,
+so this is a character check, not a full phone-number check. Use a string parameter if you need to report a
+malformed number. `WithEmailParameter` accepts a string that `System.Net.Mail.MailAddress` parses to exactly
+the same address: `"a@b.com"` passes, `"John <a@b.com>"` and `"a@b.com "` fail.
+
 `Parameters` formats numbers, dates and times with the invariant culture: `1.5m` is always `"1.5"`.
 String input to numeric, date and time parameters must use the invariant format, such as `"1.5"` or
 `"2026-12-08"`; a culture format such as `"25/12/2026"` makes `Create` throw. See
