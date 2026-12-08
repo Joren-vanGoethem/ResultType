@@ -22,7 +22,7 @@ namespace JV.ResultUtilities.ValidationMessage
         PhoneNumber
     }
 
-    public class ValidationParameter
+    public partial class ValidationParameter
     {
         private static readonly CultureInfo Invariant = CultureInfo.InvariantCulture;
 
@@ -98,7 +98,11 @@ namespace JV.ResultUtilities.ValidationMessage
             // Basic validation - can be enhanced based on specific requirements
             return !string.IsNullOrWhiteSpace(phoneNumber) &&
                    phoneNumber.Length >= 8 &&
-                   Regex.IsMatch(phoneNumber, @"^[0-9+\-\s()]*$");
+                   PhoneNumberCharacters().IsMatch(phoneNumber);
         }
+
+        /// <summary>Digits, '+', '-', whitespace and parentheses only. Built at compile time.</summary>
+        [GeneratedRegex(@"^[0-9+\-\s()]*$")]
+        private static partial Regex PhoneNumberCharacters();
     }
 }
