@@ -90,7 +90,7 @@ if (orderResult.IsSuccessful)
 
 // Option 2: Use Match (preferred — forces you to handle both cases)
 var response = orderResult.Match(
-    onSuccess: order => Ok(MapToDto(order)),
+    onSuccess: order => (IActionResult)Ok(MapToDto(order)),
     onFailure: errors => BadRequest(errors)
 );
 
@@ -98,7 +98,7 @@ var response = orderResult.Match(
 var dto = orderResult
     .Map(order => MapToDto(order))
     .Match(
-        onSuccess: dto => Ok(dto),
+        onSuccess: dto => (IActionResult)Ok(dto),
         onFailure: errors => NotFound(errors)
     );
 ```
@@ -163,7 +163,7 @@ public async Task<IActionResult> GetOrder(int id)
 {
     return await orderService.FindAsync(id)
         .MatchAsync(
-            onSuccess: order => Ok(order),
+            onSuccess: order => (IActionResult)Ok(order),
             onFailure: errors => NotFound(new { errors = errors.Select(e => e.TranslationKey) })
         );
 }
