@@ -64,6 +64,17 @@ namespace JV.ResultUtilities.ValidationMessage
         }
 
         /// <summary>
+        /// Returns a copy of this key with <paramref name="parameter"/> appended to <see cref="Parameters"/>,
+        /// keeping <see cref="FieldName"/> and <see cref="Metadata"/>. Every <c>With…Parameter</c> builder goes
+        /// through here, so the builders can be called before or after <see cref="WithFieldName"/> and
+        /// <see cref="WithMetadata"/> with the same result.
+        /// </summary>
+        internal ValidationKeyDefinition WithParameter(ValidationParameter parameter)
+        {
+            return new ValidationKeyDefinition(Key, TranslationKey, Parameters.Append(parameter), FieldName, Metadata);
+        }
+
+        /// <summary>
         /// Reads a metadata entry as <typeparamref name="T"/>. Returns false when the entry is absent or
         /// holds a value of another type.
         /// </summary>

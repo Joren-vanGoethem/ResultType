@@ -551,10 +551,24 @@ var key = ValidationKeyDefinition.Create("user.email.taken")
 key.TryGetMetadata<string>("severity", out var severity);  // "warning"
 ```
 
-`WithMetadata` / `WithHttpStatusCode` return a copy (like `WithFieldName`), replace an existing entry with
-the same name, and survive further `With…` calls in either order. `ValidationKeyMetadata.HttpStatusCode`
-is the entry name the typed helpers use, so a value stored by hand under it (an `int` or an
-`HttpStatusCode`) is read back the same way.
+`WithMetadata` / `WithHttpStatusCode` return a copy (like `WithFieldName`) and replace an existing entry
+with the same name. Every `With…Parameter` builder keeps the `FieldName` and `Metadata` of the key it
+extends, so you can annotate a key at any point in the chain. These two keys are equal:
+
+```c#
+var statusFirst = ValidationKeyDefinition.Create("user.not.found")
+    .WithHttpStatusCode(HttpStatusCode.NotFound)
+    .WithFieldName("id")
+    .WithGuidParameter("id");
+
+var statusLast = ValidationKeyDefinition.Create("user.not.found")
+    .WithGuidParameter("id")
+    .WithFieldName("id")
+    .WithHttpStatusCode(HttpStatusCode.NotFound);
+```
+
+`ValidationKeyMetadata.HttpStatusCode` is the entry name the typed helpers use, so a value stored by hand
+under it (an `int` or an `HttpStatusCode`) is read back the same way.
 
 **Use Metadata when:** the meaning of a key (status code, severity, category) should live next to the key
 instead of in a second registry that has to be kept in sync.
