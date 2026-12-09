@@ -45,6 +45,7 @@ public sealed class ResultProblemHttpResult : IResult, IContentTypeHttpResult, I
 
         var factory = httpContext.RequestServices.GetRequiredService<ResultProblemDetailsFactory>();
         var problem = factory.Create(httpContext, Failure.ValidationMessages);
+        factory.WriteTraceIdHeader(httpContext, problem);
 
         return TypedResults.Problem(problem).ExecuteAsync(httpContext);
     }

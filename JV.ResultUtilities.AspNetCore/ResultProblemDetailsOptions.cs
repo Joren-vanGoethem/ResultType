@@ -47,6 +47,23 @@ public sealed class ResultProblemDetailsOptions
     public LogLevel ValidationFailureLogLevel { get; set; } = LogLevel.Information;
 
     /// <summary>
+    /// Form of the <c>traceId</c> member: <see cref="ResultTraceIdFormat.TraceId"/>, the 32-hex W3C trace id
+    /// that logs and trace backends index on, or <see cref="ResultTraceIdFormat.TraceParent"/>, the full
+    /// <c>traceparent</c> ASP.NET Core's own problem bodies carry. Without a current <c>Activity</c> both
+    /// use the request id. Applies to the bodies this package produces only; the framework's own 500 keeps
+    /// its <c>traceparent</c>. Default <see cref="ResultTraceIdFormat.TraceId"/>.
+    /// </summary>
+    public ResultTraceIdFormat TraceIdFormat { get; set; } = ResultTraceIdFormat.TraceId;
+
+    /// <summary>
+    /// Response header that carries the same value as <c>traceId</c>, e.g. <c>"X-Trace-Id"</c>, on every
+    /// response <see cref="ResultExceptionHandler"/>, <c>WithResultValidation()</c> and
+    /// <c>ToProblemResult()</c> answer, including one with no body. Set it here rather than in a middleware: <c>UseExceptionHandler</c> clears the response
+    /// headers before the handler runs. Default <c>null</c>, no header.
+    /// </summary>
+    public string? TraceIdResponseHeader { get; set; }
+
+    /// <summary>
     /// Picks the response status from the per-message statuses (one per message, each resolved from key
     /// metadata, then <see cref="MapStatus"/>, then <see cref="DefaultStatusCode"/>). The default: when
     /// every message agrees, that status; when they disagree and any is a 5xx, the highest; otherwise

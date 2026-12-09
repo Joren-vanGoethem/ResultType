@@ -2,9 +2,11 @@ using System.Diagnostics.CodeAnalysis;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using JV.ResultUtilities.Validation;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Options;
 
 namespace JV.ResultUtilities.AspNetCore;
 
@@ -20,6 +22,9 @@ public static class ResultServiceCollectionExtensions
     /// Also registers <see cref="ResultProblemDetailsFactory"/> and appends source-generated JSON metadata
     /// for the <c>errors</c> and <c>validation</c> extensions to the HTTP JSON options, so the body
     /// serializes under Native AOT.
+    /// Chains a step in front of <see cref="ProblemDetailsOptions.CustomizeProblemDetails"/> that puts back
+    /// the <c>traceId</c> of this package's bodies after ASP.NET Core's writer replaces it; a callback the
+    /// host sets, before or after this call, still runs after that step.
     /// Register your own <see cref="IResultMessageTranslator"/> with the generic overload, or before
     /// this call — the fallback is added with <c>TryAdd</c> and never replaces yours.
     /// </summary>
@@ -28,6 +33,7 @@ public static class ResultServiceCollectionExtensions
         Action<ResultProblemDetailsOptions>? configure = null)
     {
         services.AddProblemDetails();
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IPostConfigureOptions<ProblemDetailsOptions>, ResultProblemDetailsTraceIdSetup>());
         services.AddOptions<ResultProblemDetailsOptions>();
         if (configure != null) services.Configure(configure);
         services.TryAddSingleton<IResultMessageTranslator, KeyResultMessageTranslator>();

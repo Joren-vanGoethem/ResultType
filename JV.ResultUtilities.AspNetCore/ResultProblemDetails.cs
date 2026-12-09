@@ -24,7 +24,10 @@ public sealed record ValidationProblemEntry(
 /// </summary>
 public class ResultProblemDetails : ProblemDetails
 {
-    /// <summary>Server-side trace id (the W3C trace id when an Activity is current, else the request id).</summary>
+    /// <summary>
+    /// Server-side trace id: the 32-hex W3C trace id when an Activity is current, else the request id.
+    /// <see cref="ResultProblemDetailsOptions.TraceIdFormat"/> switches it to the full <c>traceparent</c>.
+    /// </summary>
     public string? TraceId { get; set; }
 
     /// <summary>ASP.NET Core's request identifier.</summary>

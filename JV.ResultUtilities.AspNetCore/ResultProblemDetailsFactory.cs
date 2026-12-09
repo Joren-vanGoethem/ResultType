@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.WebUtilities;
@@ -64,7 +63,11 @@ public sealed class ResultProblemDetailsFactory
 
     /// <summary>
     /// Builds the problem body for <paramref name="messages"/> without writing it, and logs the
-    /// rejection at <see cref="ResultProblemDetailsOptions.ValidationFailureLogLevel"/>.
+    /// rejection at <see cref="ResultProblemDetailsOptions.ValidationFailureLogLevel"/>. <c>traceId</c>
+    /// takes the form <see cref="ResultProblemDetailsOptions.TraceIdFormat"/> selects, and keeps it when
+    /// the body goes through <see cref="IProblemDetailsService"/>: ASP.NET Core's default writer replaces
+    /// <c>traceId</c> with the <c>traceparent</c>, and <c>AddResultProblemDetails</c> puts this value back
+    /// before the host's <c>CustomizeProblemDetails</c> runs.
     /// </summary>
     public ProblemDetails Create(HttpContext httpContext, IReadOnlyList<ValidationMessage> messages)
     {
@@ -84,8 +87,7 @@ public sealed class ResultProblemDetailsFactory
             Instance = $"{httpContext.Request.Method} {httpContext.Request.Path}",
         };
 
-        var traceId = Activity.Current?.TraceId.ToString();
-        problem.Extensions["traceId"] = string.IsNullOrWhiteSpace(traceId) ? httpContext.TraceIdentifier : traceId;
+        ResultProblemTraceId.Stamp(httpContext, problem, opts.TraceIdFormat);
         problem.Extensions["requestId"] = httpContext.TraceIdentifier;
 
         if (opts.IncludeErrorsExtension)
@@ -101,6 +103,13 @@ public sealed class ResultProblemDetailsFactory
 
         return problem;
     }
+
+    /// <summary>
+    /// Writes the <c>traceId</c> of <paramref name="problem"/> to
+    /// <see cref="ResultProblemDetailsOptions.TraceIdResponseHeader"/>, when one is set.
+    /// </summary>
+    internal void WriteTraceIdHeader(HttpContext httpContext, ProblemDetails problem)
+        => ResultProblemTraceId.WriteHeader(httpContext, problem, _options.Value.TraceIdResponseHeader);
 
     private string Translate(ValidationMessage message)
     {

@@ -48,6 +48,7 @@ public sealed class ResultExceptionHandler(
         // copies the response status into an unset ProblemDetails.Status — never the other way round.
         // Setting it here is what puts the chosen status on the wire.
         httpContext.Response.StatusCode = problem.Status!.Value;
+        _factory.WriteTraceIdHeader(httpContext, problem);
 
         // The status is the answer and the body is for clients that accept it. When no writer accepts the
         // request (Accept: text/html), the response keeps the status and no body. Returning false here
