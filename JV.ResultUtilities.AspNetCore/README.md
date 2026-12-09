@@ -167,6 +167,9 @@ OpenAPI:
   A `Results<…, ResultProblemHttpResult>` return type describes the same response.
 - A key that declares its own status (`WithHttpStatus(404)`) still answers with that status, but the
   document does not list it. Add `.ProducesProblem(404)` to the endpoint so it does.
+- `.ProducesProblem(404)` and `[ProducesResponseType(404)]` document the framework's plain `ProblemDetails`.
+  Add the `JV.ResultUtilities.AspNetCore.OpenApi` package to document them as `ResultProblemDetails`; see
+  [OpenAPI: `AddResultProblemDetailsOpenApi`](#openapi-addresultproblemdetailsopenapi).
 
 ## Registering validators: `AddResultValidator<T>()` or scanning
 
@@ -656,3 +659,46 @@ builder.Services.AddResultFailureObserver<AuditObserver>();   // ServiceLifetime
   turns a 400 into a 500 or aborts the response. An audit that must never be lost needs its own retry or
   outbox; the observer is not the place to reject a request.
 - `ResultHubFilter` answers no HTTP request and runs no observer.
+
+## OpenAPI: `AddResultProblemDetailsOpenApi`
+
+The separate `JV.ResultUtilities.AspNetCore.OpenApi` package documents error responses as the body this package
+writes, so generated clients can read `errors`, `validation` and `code`:
+
+```csharp
+builder.Services.AddResultProblemDetails();
+builder.Services.AddOpenApi();
+builder.Services.AddResultProblemDetailsOpenApi();
+// …
+app.MapOpenApi();
+```
+
+- Every 4xx and 5xx response without a body type (`[ProducesResponseType(404)]`, `.Produces(404)`) or with the
+  plain `ProblemDetails` (`.ProducesProblem(404)`, and what MVC infers for an `[ApiController]`) is documented as
+  `application/problem+json` with a `$ref` to the `ResultProblemDetails` component.
+- A response that declares another type keeps it, including `HttpValidationProblemDetails`.
+- It applies to every OpenAPI document, registered before or after it. For one document, call
+  `options.AddOperationTransformer(new ResultProblemDetailsOperationTransformer())` in that document's `AddOpenApi`.
+- The document also generates under Native AOT: `AddResultProblemDetails` adds the source-generated JSON
+  metadata for `ResultProblemDetails`.
+- It is a separate package because `Microsoft.AspNetCore.OpenApi` is not part of the shared framework. Apps that
+  use Swashbuckle or NSwag, or no OpenAPI at all, do not take the dependency.
+
+## Problem types: `ResultProblemTypes`
+
+`ResultProblemTypes.For(status)` returns the `type` URI the package writes for a status. To build a problem by
+hand that matches the package's, use it:
+
+```csharp
+var problem = new ProblemDetails { Status = 409, Type = ResultProblemTypes.For(409), Title = "Conflict" };
+```
+
+- It agrees with ASP.NET Core on every status the framework types (`Results.Problem`, `ControllerBase.Problem`,
+  `IProblemDetailsService`): 400, 401, 403–417, 421, 422, 426 and 500–505. It also types `423 Locked`
+  (`https://tools.ietf.org/html/rfc4918#section-11.3`), which the framework does not.
+- Any other status, such as 429, gets `ResultProblemTypes.AboutBlank` (`about:blank`).
+- Every body the package writes takes its `type` from this table, the generic bodies of
+  `HandleUnexpectedExceptions` and `MapException` included.
+- 422 is `https://tools.ietf.org/html/rfc4918#section-11.2`, as in the framework. Earlier versions wrote
+  `https://tools.ietf.org/html/rfc9110#section-15.5.21`, and `about:blank` for 406–408, 411, 413–417, 421, 426,
+  501, 502, 504 and 505.

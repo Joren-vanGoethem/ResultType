@@ -45,6 +45,7 @@ A practical guide to every feature in JV.ResultUtilities, with real-world exampl
   - [Runtime fields in `errors` and `validation`](#runtime-fields-in-errors-and-validation)
   - [Problem codes, headers, extensions and enrichers](#problem-codes-headers-extensions-and-enrichers)
   - [Unexpected exceptions and failure observers](#unexpected-exceptions-and-failure-observers)
+  - [OpenAPI problem responses and problem types](#openapi-problem-responses-and-problem-types)
 - [Async Pipelines](#async-pipelines)
   - [Passing a cancellation token](#passing-a-cancellation-token)
   - [Performance](#performance)
@@ -1383,6 +1384,34 @@ public sealed class AuditObserver(ILogger<AuditObserver> logger) : IResultFailur
 
 With every option off and no observer registered, nothing changes: a non-Result exception gets the
 framework's 500, with the `traceparent` as `traceId` and no `instance` or `requestId`.
+
+### OpenAPI problem responses and problem types
+
+The `JV.ResultUtilities.AspNetCore.OpenApi` package documents error responses as the body the package writes:
+
+```c#
+builder.Services.AddOpenApi();
+builder.Services.AddResultProblemDetailsOpenApi();   // every document, before or after AddOpenApi
+app.MapOpenApi();
+```
+
+- A 4xx or 5xx response without a body type (`[ProducesResponseType(404)]`, `.Produces(404)`) or with the plain
+  `ProblemDetails` (`.ProducesProblem(404)`) becomes `application/problem+json` with the `ResultProblemDetails`
+  schema: `errors`, `validation` (`key`, `field`, `message`, `parameters`, `code`), `code`, `traceId` and
+  `requestId`. Generated clients can then read the structured errors.
+- A response that declares any other type, `HttpValidationProblemDetails` included, keeps its schema.
+- It is a separate package so that only apps using `Microsoft.AspNetCore.OpenApi` take that dependency. The
+  document also generates under Native AOT.
+
+`ResultProblemTypes.For(status)` is the `type` table every body of the package uses, public so you can build a
+matching problem by hand. It agrees with ASP.NET Core on every status the framework types, and adds 423:
+
+```c#
+var problem = new ProblemDetails { Status = 422, Type = ResultProblemTypes.For(422) };
+// https://tools.ietf.org/html/rfc4918#section-11.2, as Results.Problem(statusCode: 422) writes
+```
+
+A status the table does not cover gets `ResultProblemTypes.AboutBlank`.
 
 ## Async Pipelines
 
