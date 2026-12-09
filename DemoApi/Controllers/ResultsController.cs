@@ -1,5 +1,6 @@
 using DemoApi.Domain;
 using JV.ResultUtilities;
+using JV.ResultUtilities.AspNetCore;
 using JV.ResultUtilities.Extensions;
 using Microsoft.AspNetCore.Mvc;
 
@@ -32,6 +33,16 @@ public class ResultsController : ControllerBase
         result.ThrowIfFailure();
 
         return Ok();
+    }
+
+    [HttpGet("{id:guid}/without-throwing")]
+    [EndpointName("GetUserWithoutThrowing")]
+    public ActionResult GetUserWithoutThrowing(Guid id)
+    {
+        // The same lookup and the same translated 404 problem body as GetUser, returned instead of thrown.
+        var result = Result.Error(ValidationKeys.User.NotFound, id);
+
+        return result.IsSuccessful ? Ok() : this.ResultProblem(result);
     }
 }
 

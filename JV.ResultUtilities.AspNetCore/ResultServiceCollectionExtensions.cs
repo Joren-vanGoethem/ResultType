@@ -19,7 +19,9 @@ public static class ResultServiceCollectionExtensions
     /// <summary>
     /// Registers <see cref="ResultExceptionHandler"/> (with <c>AddProblemDetails()</c>) and the
     /// <see cref="KeyResultMessageTranslator"/> fallback. Pair it with <c>app.UseExceptionHandler()</c>.
-    /// Also registers <see cref="ResultProblemDetailsFactory"/> and appends source-generated JSON metadata
+    /// Also registers <see cref="ResultProblemDetailsFactory"/>, as itself and as the
+    /// <see cref="IResultProblemDetailsFactory"/> every answer path builds its body with (register your own
+    /// implementation of the interface, before or after this call, to replace it), and appends source-generated JSON metadata
     /// for the <c>errors</c> and <c>validation</c> extensions to the HTTP JSON options, so the body
     /// serializes under Native AOT.
     /// Chains a step in front of <see cref="ProblemDetailsOptions.CustomizeProblemDetails"/> that puts back
@@ -38,6 +40,7 @@ public static class ResultServiceCollectionExtensions
         if (configure != null) services.Configure(configure);
         services.TryAddSingleton<IResultMessageTranslator, KeyResultMessageTranslator>();
         services.TryAddSingleton<ResultProblemDetailsFactory>();
+        services.TryAddSingleton<IResultProblemDetailsFactory>(sp => sp.GetRequiredService<ResultProblemDetailsFactory>());
         services.ConfigureHttpJsonOptions(json => ResultProblemDetailsJsonContext.AppendTo(json.SerializerOptions));
         services.AddExceptionHandler<ResultExceptionHandler>();
         return services;

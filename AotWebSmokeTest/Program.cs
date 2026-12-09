@@ -90,6 +90,8 @@ internal static class Orders
         });
         app.MapGet("/orders/state", () => Result.Error(OrderKeys.InState, OrderState.Shipped).ToProblemResult());
         app.MapGet("/orders/priority", () => Result.Error(OrderKeys.InState, Priority.High).ToProblemResult());
+        app.MapGet("/orders/{id:guid}/gone", (Guid id, HttpContext context, IResultProblemDetailsFactory factory) =>
+            TypedResults.Problem(factory.Create(context, Result.Error(OrderKeys.NotFound, id), statusCode: 410)));
     }
 }
 
@@ -109,6 +111,8 @@ internal static class Checks
         failures += await ExpectProblem(client, "ToProblemResult: enum in the app's JSON context", Get("/orders/state"),
             400, b => Parameter(b, 0, "State") == "1");
         failures += await ExpectStatus(client, "ToProblemResult: enum in no JSON context answers 500", Get("/orders/priority"), 500);
+        failures += await ExpectProblem(client, "IResultProblemDetailsFactory: status override 410", Get($"/orders/{Guid.Empty}/gone"),
+            410, b => Keys(b) == "Order.NotFound" && b.GetProperty("title").GetString() == "Gone");
         return failures;
     }
 

@@ -2,6 +2,8 @@ using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 
 namespace JV.ResultUtilities.AspNetCore;
 
@@ -42,6 +44,13 @@ internal static class ResultProblemTraceId
 
         if (Produced.TryGetValue(problem, out var traceId))
             httpContext.Response.Headers[headerName] = traceId;
+    }
+
+    /// <summary>As <see cref="WriteHeader(HttpContext, ProblemDetails, string?)"/>, with the header the request's <see cref="ResultProblemDetailsOptions"/> name.</summary>
+    internal static void WriteHeader(HttpContext httpContext, ProblemDetails problem)
+    {
+        var options = httpContext.RequestServices.GetRequiredService<IOptions<ResultProblemDetailsOptions>>();
+        WriteHeader(httpContext, problem, options.Value.TraceIdResponseHeader);
     }
 
     private static string Resolve(HttpContext httpContext, ResultTraceIdFormat format)

@@ -10,7 +10,7 @@ namespace JV.ResultUtilities.AspNetCore;
 /// <summary>
 /// An <see cref="IResult"/> that answers a failed <see cref="ResultType"/> with the problem body
 /// <see cref="ResultExceptionHandler"/> builds for the same failure, without throwing. The body comes from
-/// <see cref="ResultProblemDetailsFactory"/> and is written through <see cref="IProblemDetailsService"/>,
+/// <see cref="IResultProblemDetailsFactory"/> and is written through <see cref="IProblemDetailsService"/>,
 /// so <c>AddResultProblemDetails</c> must be registered. Create it with
 /// <see cref="ResultHttpResultExtensions.ToProblemResult"/>; use the type in a <c>Results&lt;…&gt;</c>
 /// union to document the response in OpenAPI.
@@ -43,9 +43,9 @@ public sealed class ResultProblemHttpResult : IResult, IContentTypeHttpResult, I
     {
         ArgumentNullException.ThrowIfNull(httpContext);
 
-        var factory = httpContext.RequestServices.GetRequiredService<ResultProblemDetailsFactory>();
-        var problem = factory.Create(httpContext, Failure.ValidationMessages);
-        factory.WriteTraceIdHeader(httpContext, problem);
+        var factory = httpContext.RequestServices.GetRequiredService<IResultProblemDetailsFactory>();
+        var problem = factory.Create(httpContext, Failure);
+        ResultProblemTraceId.WriteHeader(httpContext, problem);
 
         return TypedResults.Problem(problem).ExecuteAsync(httpContext);
     }

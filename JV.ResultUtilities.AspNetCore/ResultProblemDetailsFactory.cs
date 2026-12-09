@@ -11,16 +11,18 @@ namespace JV.ResultUtilities.AspNetCore;
 using ValidationMessage = JV.ResultUtilities.ValidationMessage.ValidationMessage;
 
 /// <summary>
-/// Builds the RFC 9457 problem body for failed validation messages: the status comes from the failing
-/// keys, <c>detail</c> is the translated messages, and the <c>errors</c> and <c>validation</c>
-/// extensions carry the structured form. <see cref="ResultExceptionHandler"/>,
-/// <see cref="ResultEndpointConventionBuilderExtensions.WithResultValidation{TBuilder}"/> and
-/// <see cref="ResultProblemHttpResult"/> all build their body here, so a thrown failure and a returned
-/// one carry the same body for a client that accepts JSON. <c>AddResultProblemDetails</c> registers it
-/// as a singleton. It logs under its own category; <see cref="ResultExceptionHandler"/> keeps logging
-/// under the handler's.
+/// The package's <see cref="IResultProblemDetailsFactory"/>: builds the RFC 9457 problem body for failed
+/// validation messages. The status comes from the failing keys, <c>detail</c> is the translated messages,
+/// and the <c>errors</c> and <c>validation</c> extensions carry the structured form.
+/// <see cref="ResultExceptionHandler"/>,
+/// <see cref="ResultEndpointConventionBuilderExtensions.WithResultValidation{TBuilder}"/>,
+/// <see cref="ResultProblemHttpResult"/> and <see cref="ResultControllerExtensions.ResultProblem"/> all build
+/// their body through <see cref="IResultProblemDetailsFactory"/>, so a thrown failure and a returned one carry
+/// the same body for a client that accepts JSON. <c>AddResultProblemDetails</c> registers it as a singleton,
+/// under its own type and under the interface. It logs under its own category;
+/// <see cref="ResultExceptionHandler"/> keeps logging under the handler's.
 /// </summary>
-public sealed class ResultProblemDetailsFactory
+public sealed class ResultProblemDetailsFactory : IResultProblemDetailsFactory
 {
     private static readonly Dictionary<int, string> StatusCodeTypeUris = new()
     {
@@ -74,9 +76,31 @@ public sealed class ResultProblemDetailsFactory
         ArgumentNullException.ThrowIfNull(httpContext);
         ArgumentNullException.ThrowIfNull(messages);
 
+        return BuildProblem(httpContext, messages, statusOverride: null);
+    }
+
+    /// <summary>
+    /// Builds the problem body for <paramref name="failure"/>, as
+    /// <see cref="Create(HttpContext, IReadOnlyList{ValidationMessage})"/> does for its messages. A
+    /// <paramref name="statusCode"/> replaces the status the keys select, and <c>type</c>, <c>title</c> and
+    /// the log entry follow it.
+    /// </summary>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="statusCode"/> is outside 100–999, which no response can carry.</exception>
+    public ProblemDetails Create(HttpContext httpContext, ResultType failure, int? statusCode = null)
+    {
+        ArgumentNullException.ThrowIfNull(httpContext);
+        ArgumentNullException.ThrowIfNull(failure);
+        if (statusCode is < 100 or > 999)
+            throw new ArgumentOutOfRangeException(nameof(statusCode), statusCode, "An HTTP status code is between 100 and 999.");
+
+        return BuildProblem(httpContext, failure.ValidationMessages, statusCode);
+    }
+
+    private ProblemDetails BuildProblem(HttpContext httpContext, IReadOnlyList<ValidationMessage> messages, int? statusOverride)
+    {
         var opts = _options.Value;
-        var statusCode = opts.SelectStatus(messages.Select(opts.ResolveStatus).ToArray());
-        var translated = messages.Select(Translate).ToArray();
+        var statusCode = statusOverride ?? opts.SelectStatus(messages.Select(opts.ResolveStatus).ToArray());
+        var translated = messages.Select(m => ResultMessageText.TranslateOrKey(_translator, m)).ToArray();
 
         var problem = new ProblemDetails
         {
@@ -102,19 +126,6 @@ public sealed class ResultProblemDetailsFactory
             messages.Select(m => m.TranslationKey).ToArray());
 
         return problem;
-    }
-
-    /// <summary>
-    /// Writes the <c>traceId</c> of <paramref name="problem"/> to
-    /// <see cref="ResultProblemDetailsOptions.TraceIdResponseHeader"/>, when one is set.
-    /// </summary>
-    internal void WriteTraceIdHeader(HttpContext httpContext, ProblemDetails problem)
-        => ResultProblemTraceId.WriteHeader(httpContext, problem, _options.Value.TraceIdResponseHeader);
-
-    private string Translate(ValidationMessage message)
-    {
-        var text = _translator.Translate(message);
-        return string.IsNullOrEmpty(text) ? message.TranslationKey : text;
     }
 
     private static Dictionary<string, string[]> BuildErrors(
