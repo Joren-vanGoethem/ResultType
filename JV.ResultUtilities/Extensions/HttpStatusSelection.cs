@@ -44,6 +44,26 @@ namespace JV.ResultUtilities.Extensions
         public static int SelectStatus(
             IReadOnlyList<(ValidationMessage Message, int Status)> candidates,
             Func<ValidationMessage, int> precedence)
+            => SelectCandidate(candidates, precedence).Status;
+
+        /// <summary>
+        /// Applies the rule to <paramref name="candidates"/> and returns the winning candidate, so a caller learns
+        /// which message decided the status as well as the status: the ASP.NET Core package takes the problem
+        /// <c>code</c> and the response headers from it.
+        /// </summary>
+        /// <exception cref="ArgumentException"><paramref name="candidates"/> is empty.</exception>
+        public static (ValidationMessage Message, int Status) SelectCandidate(IReadOnlyList<(ValidationMessage Message, int Status)> candidates)
+            => SelectCandidate(candidates, NoPrecedence);
+
+        /// <summary>
+        /// Applies the rule with a <paramref name="precedence"/>, as
+        /// <see cref="SelectStatus(IReadOnlyList{ValueTuple{ValidationMessage, int}}, Func{ValidationMessage, int})"/> does,
+        /// and returns the winning candidate. Among candidates that tie on all three ranks the first wins.
+        /// </summary>
+        /// <exception cref="ArgumentException"><paramref name="candidates"/> is empty.</exception>
+        public static (ValidationMessage Message, int Status) SelectCandidate(
+            IReadOnlyList<(ValidationMessage Message, int Status)> candidates,
+            Func<ValidationMessage, int> precedence)
         {
             if (candidates == null) throw new ArgumentNullException(nameof(candidates));
             if (precedence == null) throw new ArgumentNullException(nameof(precedence));
@@ -64,7 +84,7 @@ namespace JV.ResultUtilities.Extensions
                 bestRank = rank;
             }
 
-            return candidates[best].Status;
+            return candidates[best];
         }
     }
 }

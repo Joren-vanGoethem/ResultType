@@ -25,6 +25,24 @@ namespace JV.ResultUtilities.Extensions
         /// e.g. <c>tags[2]</c>. Written by <c>WithFieldParameter</c>; read by <c>ValidationMessage.Field</c>.
         /// </summary>
         public const string FieldParameter = "field.parameter";
+
+        /// <summary>
+        /// Stores the <see cref="string"/> machine-readable code a client branches on, e.g. <c>rate_limited</c>.
+        /// Written by <c>WithProblemCode</c>; the ASP.NET Core package writes it as the problem body's <c>code</c>.
+        /// </summary>
+        public const string ProblemCode = "problem.code";
+
+        /// <summary>
+        /// Stores the <see cref="IReadOnlyList{T}"/> of <see cref="ResponseHeaderDeclaration"/> a response for the
+        /// key carries. Written by <c>WithResponseHeader</c>.
+        /// </summary>
+        public const string ResponseHeaders = "http.headers";
+
+        /// <summary>
+        /// Stores the <see cref="System.TimeSpan"/> a client should wait before retrying, sent as
+        /// <c>Retry-After</c>. Written by <c>WithRetryAfter</c>.
+        /// </summary>
+        public const string RetryAfter = "http.retry-after";
     }
 
     /// <summary>
