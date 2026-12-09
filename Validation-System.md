@@ -1,4 +1,4 @@
-﻿# Validation-System
+# Validation-System
 
 ## Overview
 
@@ -191,6 +191,25 @@ Result.Error(EmailInvalidKey, "invalid-email");
 
 // Automatically maps to "username" because "minLength" has a default
 Result.Error(UsernameInvalidKey, "jsmith");
+```
+
+#### 6. Other Enumerables
+A `List<T>`, an array of a value type or any other enumerable that is not a `string`, an `object[]` or an `IDictionary<string, object>` is read in this order:
+
+1. When it has one item per declared parameter, the items fill the parameters by position.
+2. Otherwise, when the key has one target parameter (see single value passing) and that parameter accepts the enumerable as a whole, the enumerable fills it.
+3. Otherwise, its public properties fill the parameters by name, as for an anonymous object.
+
+`ValidateParameters`, `ResolveParameterValues`, `FormatParameters` and `ValidationMessage.Create` all make this decision the same way, so a value that `ValidateParameters` accepts never makes `Create` throw. An enumerable with a property named like the parameter resolves to that property:
+
+```c#
+var TooMany = ValidationKeyDefinition.Create("cart.tooMany").WithIntParameter("Count");
+
+// Three items for one parameter, so the List's Count property fills "Count": Parameters is ["3"]
+ValidationMessage.Create(TooMany, new List<int> { 1, 2, 3 });
+
+// One item for one parameter, so the item fills "Count" by position: Parameters is ["7"]
+ValidationMessage.Create(TooMany, new List<int> { 7 });
 ```
 
 ### Parameter Type Support

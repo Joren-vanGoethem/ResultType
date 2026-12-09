@@ -464,6 +464,8 @@ ValidationMessage.Create(AllDefaultsKey); // uses all defaults
 
 For anonymous objects and other plain objects, the library looks up the type's readable properties once and caches that list per type. Reading the values still uses reflection (`PropertyInfo.GetValue`) on every message, so the cache removes the property lookup, not all reflection cost.
 
+Any other enumerable, such as a `List<T>` or an `int[]`, fills the parameters by position when it has one item per parameter. Otherwise it is one value when the single target parameter accepts it as a whole, and a property bag read by name when it does not. So `new List<int> { 1, 2, 3 }` for a key with one int parameter `Count` resolves to the list's `Count` property, `3`. `ValidateParameters`, `ResolveParameterValues`, `FormatParameters` and `Create` share this decision, so a value `ValidateParameters` accepts never makes `Create` throw. See [Other Enumerables](Validation-System.md#6-other-enumerables).
+
 ### Trimming and Native AOT
 
 Both packages set `IsAotCompatible`, so they build with the trim and AOT analyzers and report no warnings. In your own trimmed or Native AOT app, what matters is which overload a call binds to.
