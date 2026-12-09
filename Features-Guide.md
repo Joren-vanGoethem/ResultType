@@ -30,6 +30,7 @@ A practical guide to every feature in JV.ResultUtilities, with real-world exampl
   - [Matching on Keys](#matching-on-keys)
   - [Lenient Creation](#lenient-creation)
   - [Raw Parameters](#raw-parameters)
+  - [Sensitive Parameters](#sensitive-parameters)
 - [Validation Pipeline](#validation-pipeline)
   - [Sync Rules](#sync-rules)
   - [Async Rules](#async-rules)
@@ -736,6 +737,47 @@ if (message.RawParameters is [decimal attempted, decimal limit])
 
 **Use RawParameters when:** you need to programmatically inspect or transform parameter values (not just display them).
 
+### Sensitive Parameters
+
+Mark a parameter sensitive when its value must not reach exception text, logs or audit trails: a URL with
+credentials, a token fragment, user content. Call `WithSensitiveParameter(name)` after the builder that
+declares the parameter, or `WithSensitiveParameters()` to mark every parameter:
+
+```c#
+var FeedUnreachable = ValidationKeyDefinition.Create("Feed.Unreachable")
+    .WithUriParameter("url")
+    .WithIntParameter("attempts")
+    .WithSensitiveParameter("url");
+
+var TokenRejected = ValidationKeyDefinition.Create("Auth.TokenRejected")
+    .WithSensitiveParameters()        // every parameter, also the ones declared after it
+    .WithStringParameter("token");
+
+var failure = Result.Error(FeedUnreachable, new object[] { new Uri("https://admin:s3cr3t@feeds.example.com/rss"), 3 });
+
+failure.ToStringWithParameters();                // "ValidationKey: Feed.Unreachable Parameters: ***, 3"
+new ResultException(failure).Message;            // the same text
+failure.ValidationMessages[0].Parameters;        // ["https://admin:s3cr3t@feeds.example.com/rss", "3"]
+failure.ValidationMessages[0].RedactedParameters; // ["***", "3"]
+```
+
+- `MapToErrorMessage()`, and through it `ResultException.Message` and `ToStringWithParameters()`, show
+  `ValidationParameter.RedactedValue` (`"***"`) in place of the value. `ToString()` shows keys only, as before.
+- `Parameters`, `NamedParameters` and `RawParameters` keep the real value, so a translator still receives
+  it and a message shown to the caller can include it when the key's author writes it into the template.
+- `RedactedParameters` and `RedactedNamedParameters` are the redacted forms. Use them when you write
+  parameters to a log yourself.
+- An unknown name throws `ArgumentException` when the key is built, so a typo fails at startup rather than
+  leaking. The marks survive later `WithFieldName`, `WithMetadata`, `WithHttpStatusCode` and
+  `With…Parameter` calls.
+- With `WithSensitiveParameters()`, a lenient message's surplus values are redacted too.
+- A key that marks nothing renders exactly as before.
+- Building the parameter by hand: `new ValidationParameter("url", ParameterType.Uri, null, isSensitive: true)`.
+
+**Use sensitive parameters when:** a value is useful to the translated message but must not end up in logs.
+In ASP.NET Core the `validation[].parameters` extension redacts it too (see
+[ASP.NET Core](#aspnet-core-jvresultutilitiesaspnetcore)).
+
 ---
 
 ## Validation Pipeline
@@ -950,6 +992,10 @@ In a trimmed or Native AOT app, register each validator with `AddResultValidator
   status (400, 404, …) with an empty body, and nothing is logged as an unhandled error. Register an
   `IProblemDetailsWriter` for its media type to send it a body.
 - `IResultMessageTranslator` is the one interface you implement to translate keys.
+- A parameter the key marks sensitive ([Sensitive Parameters](#sensitive-parameters)) shows as `***` in
+  `validation[].parameters`, in `KeyWithParametersResultMessageTranslator`'s text and in the hub filter's
+  key part. The handler's log line carries keys only, and the exception it may log is redacted. A real
+  translator still receives the value, so `detail` shows it where its template asks for it.
 
 Minimal API endpoints get the same validation and the same body without an exception:
 

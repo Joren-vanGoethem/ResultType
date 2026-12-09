@@ -240,6 +240,25 @@ String input to numeric, date and time parameters must use the invariant format,
 `"2026-12-08"`; a culture format such as `"25/12/2026"` makes `Create` throw. See
 [Culture](Features-Guide.md#culture) for how to show localized numbers in a translation.
 
+### Sensitive Parameters
+
+Mark a parameter sensitive after the builder that declares it, or every parameter at once. The builders
+themselves take no extra argument:
+
+```c#
+var feedUnreachable = ValidationKeyDefinition.Create("Feed.Unreachable")
+    .WithUriParameter("url")
+    .WithSensitiveParameter("url");    // throws ArgumentException for an undeclared name
+
+var tokenRejected = ValidationKeyDefinition.Create("Auth.TokenRejected")
+    .WithStringParameter("token")
+    .WithSensitiveParameters();        // every parameter, including ones declared later
+```
+
+`MapToErrorMessage()`, `ResultException.Message` and `ToStringWithParameters()` then show `***`
+(`ValidationParameter.RedactedValue`) for the value. `Parameters` and `NamedParameters` keep it for
+translation. See [Sensitive Parameters](Features-Guide.md#sensitive-parameters).
+
 ## Validation Message Types
 
 ### Error Messages

@@ -284,6 +284,7 @@ An unexpected error occurred invoking 'Cancel' on the server. HubException: Orde
   ```
 
   `ResultHubErrorFormat.KeyWithParametersAndMessage` sends `Order.Shipped (3f2c…): Order 3f2c… is already shipped.`
+  A parameter the key marks sensitive shows as `***` in the key part.
   A message whose translation is its key contributes the key part only.
 - Other exceptions pass through and keep SignalR's generic message. The filter covers hub method
   invocations; a `ResultException` from `OnConnectedAsync` or from a streaming method's enumeration is
@@ -339,7 +340,8 @@ builder.Services.AddResultProblemDetails<KeyWithParametersResultMessageTranslato
 ```
 
 Parameters are `message.Parameters`, formatted with the invariant culture. Every parameter value then
-reaches the client in `detail`, `errors` and the hub message, as it already does in `validation`.
+reaches the client in `detail`, `errors` and the hub message, as it already does in `validation`. A
+parameter the key marks sensitive renders as `***` here too; see [Sensitive parameters](#sensitive-parameters).
 
 ## Choosing the status
 
@@ -388,3 +390,39 @@ builder.Services.AddResultProblemDetails(options =>
 Earlier versions answered "all equal → that status; any 5xx → the highest; otherwise `DefaultStatusCode`".
 A failure with a 404 and a 409 answered 400; it now answers 409, the status `result.GetHttpStatusCode()`
 has always returned.
+
+## Sensitive parameters
+
+A key can mark a parameter sensitive in the core package, so that its value stays out of logs and of the
+parameters the body echoes:
+
+```csharp
+public static readonly ValidationKeyDefinition FeedUnreachable =
+    ValidationKeyDefinition.Create("Feed.Unreachable").WithUriParameter("url")
+        .WithSensitiveParameter("url")          // or .WithSensitiveParameters() for every parameter
+        .WithHttpStatusCode(HttpStatusCode.BadGateway);
+```
+
+Thrown through the handler with `https://admin:s3cr3t@feeds.example.com/rss` and a translator whose
+template shows the URL:
+
+```json
+{
+  "status": 502,
+  "detail": "Feed https://admin:s3cr3t@feeds.example.com/rss could not be reached.",
+  "validation": [{ "key": "Feed.Unreachable", "field": null, "message": "Feed https://admin:s3cr3t@feeds.example.com/rss could not be reached.", "parameters": { "url": "***" } }]
+}
+```
+
+- `validation[].parameters` carries `***` (`ValidationParameter.RedactedValue`) for the parameter. The
+  other parameters keep their raw values.
+- The handler's log line names the keys only: `Request GET /feed rejected with 502: Feed.Unreachable`.
+  If your host also logs the exception, for example with `ExceptionHandlerOptions.SuppressDiagnosticsCallback`,
+  its message is `ValidationKey: Feed.Unreachable Parameters: ***`.
+- `KeyWithParametersResultMessageTranslator` renders `Feed.Unreachable (***)`, and the hub filter's
+  `KeyWithParametersAndMessage` key part does the same. Both dump every parameter without the key's
+  author choosing to, so they follow the mark.
+- Your `IResultMessageTranslator` still receives the real value in `message.Parameters` and
+  `message.NamedParameters`, so `detail`, `errors` and `validation[].message` show it where your template
+  asks for it. Leave it out of the template if the client must not see it either.
+- A key that marks nothing behaves exactly as before.
