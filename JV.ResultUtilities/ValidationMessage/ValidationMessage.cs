@@ -2,20 +2,36 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.Linq;
+using System.Text.Json.Serialization;
 
 namespace JV.ResultUtilities.ValidationMessage
 {
-    public class ValidationMessage
+    /// <summary>
+    /// One failure: a key and its parameters. JSON serialization writes <see cref="ValidationParameter.RedactedValue"/>
+    /// for every value the key marks sensitive, under the usual member names (see <see cref="SerializedValidationMessage"/>);
+    /// the properties keep the real values in code.
+    /// </summary>
+    public class ValidationMessage : SerializedValidationMessage
     {
         public string TranslationKey { get; }
-        public string[] Parameters { get; }
+
+        /// <summary>
+        /// The formatted parameter values, one per declared parameter. Holds the real value of a sensitive parameter;
+        /// JSON serialization writes <see cref="RedactedParameters"/> under this name instead.
+        /// </summary>
+        [JsonIgnore]
+        public new string[] Parameters { get; }
+
         public ValidationKeyDefinition KeyDefinition { get; }
 
         /// <summary>
         /// The original typed parameter values before string formatting.
         /// Null when parameters were not preserved (e.g., lenient creation with no params).
+        /// JSON serialization writes these values as given when the key marks nothing sensitive, else the resolved
+        /// values by position with every sensitive one replaced by <see cref="ValidationParameter.RedactedValue"/>.
         /// </summary>
-        public object?[]? RawParameters { get; }
+        [JsonIgnore]
+        public new object?[]? RawParameters { get; }
 
         /// <summary>
         /// The raw parameter values keyed by the parameter names declared on <see cref="KeyDefinition"/>,
@@ -23,24 +39,29 @@ namespace JV.ResultUtilities.ValidationMessage
         /// with their names attached. This is what a structured error body should serialise: a client
         /// can read <c>parameters.maximum</c> instead of guessing which <c>{n}</c> placeholder it was.
         /// For a lenient message, names are matched by position and any surplus value is keyed by its index.
+        /// JSON serialization writes <see cref="RedactedNamedParameters"/> under this name instead.
         /// </summary>
-        public IReadOnlyDictionary<string, object?> NamedParameters { get; }
+        [JsonIgnore]
+        public new IReadOnlyDictionary<string, object?> NamedParameters { get; }
 
         /// <summary>
         /// <see cref="Parameters"/> with every sensitive value (see <see cref="ValidationParameter.IsSensitive"/>)
         /// replaced by <see cref="ValidationParameter.RedactedValue"/>. This is what <see cref="MapToErrorMessage"/>,
         /// and through it the exception message and <c>ToStringWithParameters()</c>, render. Holds the same values
         /// as <see cref="Parameters"/> when the key marks nothing sensitive. Use it, not <see cref="Parameters"/>,
-        /// when writing parameters to a log or to a client that should not see secrets.
+        /// when writing parameters to a log or to a client that should not see secrets. Not serialized: JSON writes
+        /// these values as <c>Parameters</c>.
         /// </summary>
+        [JsonIgnore]
         public IReadOnlyList<string> RedactedParameters { get; }
 
         /// <summary>
         /// <see cref="NamedParameters"/> with every sensitive value replaced by
         /// <see cref="ValidationParameter.RedactedValue"/>: what the ASP.NET Core problem body's
         /// <c>validation[].parameters</c> echoes. Holds the same entries as <see cref="NamedParameters"/> when the
-        /// key marks nothing sensitive.
+        /// key marks nothing sensitive. Not serialized: JSON writes these entries as <c>NamedParameters</c>.
         /// </summary>
+        [JsonIgnore]
         public IReadOnlyDictionary<string, object?> RedactedNamedParameters { get; }
 
         /// <summary>
@@ -50,16 +71,30 @@ namespace JV.ResultUtilities.ValidationMessage
         /// static <see cref="ValidationKeyDefinition.FieldName"/>. The value is kept as given, e.g. <c>tags[2]</c>
         /// or <c>/steps/3/target</c>; <see cref="FieldPath"/> converts between the two forms. This is what the
         /// ASP.NET Core problem body groups <c>errors</c> by and puts in <c>validation[].field</c>.
+        /// JSON serialization writes <see cref="RedactedField"/> under this name instead.
         /// </summary>
-        public string? Field { get; private set; }
+        [JsonIgnore]
+        public new string? Field { get; private set; }
 
         /// <summary>
         /// <see cref="Field"/>, or <see cref="ValidationParameter.RedactedValue"/> when it is the value of a field
         /// parameter the key marks sensitive. A field from <see cref="AtField"/> or
         /// <see cref="ValidationKeyDefinition.FieldName"/> is never redacted: the code that names it chose to show
-        /// it. This is what the problem body renders.
+        /// it. This is what the problem body renders. Not serialized: JSON writes this value as <c>Field</c>.
         /// </summary>
+        [JsonIgnore]
         public string? RedactedField { get; private set; }
+
+        /// <summary>What JSON writes as <c>RawParameters</c>; see <see cref="RawParameters"/>.</summary>
+        private readonly object?[]? _serializedRawParameters;
+
+        private protected override IReadOnlyList<string> SerializedParameters => RedactedParameters;
+
+        private protected override object?[]? SerializedRawParameters => _serializedRawParameters;
+
+        private protected override IReadOnlyDictionary<string, object?> SerializedNamedParameters => RedactedNamedParameters;
+
+        private protected override string? SerializedField => RedactedField;
 
         /// <summary>
         /// Returns a copy of this message whose <see cref="Field"/> is <paramref name="field"/>, ahead of the key's
@@ -122,6 +157,7 @@ namespace JV.ResultUtilities.ValidationMessage
             RawParameters = parameters is object[] arr ? arr : parameters != null ? [parameters] : null;
             NamedParameters = ZipNames(keyDefinition, resolved);
             (RedactedParameters, RedactedNamedParameters) = Redact(keyDefinition, Parameters, NamedParameters);
+            _serializedRawParameters = RedactRaw(keyDefinition, RawParameters, resolved);
             (Field, RedactedField) = ResolveField(keyDefinition, Parameters);
         }
 
@@ -154,6 +190,7 @@ namespace JV.ResultUtilities.ValidationMessage
 
             NamedParameters = ZipNames(keyDefinition, rawParameters ?? []);
             (RedactedParameters, RedactedNamedParameters) = Redact(keyDefinition, Parameters, NamedParameters);
+            _serializedRawParameters = RedactRaw(keyDefinition, rawParameters, rawParameters ?? []);
             (Field, RedactedField) = ResolveField(keyDefinition, Parameters);
         }
 
@@ -205,6 +242,24 @@ namespace JV.ResultUtilities.ValidationMessage
             }
 
             return (redacted, redactedNamed);
+        }
+
+        /// <summary>
+        /// What JSON writes as <c>RawParameters</c>. A key that marks nothing sensitive, and a message that kept no
+        /// raw values, get <paramref name="raw"/> back unchanged. Otherwise the <paramref name="resolved"/> values by position, each sensitive one replaced
+        /// by <see cref="ValidationParameter.RedactedValue"/>: <paramref name="raw"/> cannot be redacted in place,
+        /// because an object or dictionary passed as the parameters is a single element that carries every value.
+        /// </summary>
+        private static object?[]? RedactRaw(ValidationKeyDefinition keyDefinition, object?[]? raw, object?[] resolved)
+        {
+            if (raw == null || !keyDefinition.HasSensitiveParameters)
+                return raw;
+
+            var redacted = new object?[resolved.Length];
+            for (var i = 0; i < resolved.Length; i++)
+                redacted[i] = keyDefinition.IsSensitiveAt(i) ? ValidationParameter.RedactedValue : resolved[i];
+
+            return redacted;
         }
 
         /// <summary>

@@ -18,7 +18,9 @@ internal sealed partial class ResultJsonContext : JsonSerializerContext;
 /// <summary>
 /// Issue #55: a failed <see cref="Result{TValue}"/> threw <see cref="InvalidOperationException"/> from
 /// <c>Value</c> when serialized. Every string pinned below is what the library wrote before the fix, except the
-/// failed <c>Result&lt;T&gt;</c> rows, which it could not write at all.
+/// failed <c>Result&lt;T&gt;</c> rows, which it could not write at all. Issue #58 then dropped the
+/// <c>Redacted…</c> message members from the JSON; <see cref="SensitiveParameterJsonTests"/> covers keys that mark
+/// a parameter sensitive.
 /// </summary>
 public class ResultJsonSerializationTests
 {
@@ -28,10 +30,10 @@ public class ResultJsonSerializationTests
         new ValidationParameter("Id", ParameterType.Integer));
 
     private const string NotFoundMessages =
-        ""","ValidationMessages":[{"TranslationKey":"User.NotFound","Parameters":[],"KeyDefinition":{"Key":"User.NotFound","TranslationKey":"User.NotFound","Parameters":[],"FieldName":null,"Metadata":{},"FieldParameter":null},"RawParameters":[],"NamedParameters":{},"RedactedParameters":[],"RedactedNamedParameters":{},"Field":null,"RedactedField":null}],"Keys":["User.NotFound"]""";
+        ""","ValidationMessages":[{"TranslationKey":"User.NotFound","Parameters":[],"KeyDefinition":{"Key":"User.NotFound","TranslationKey":"User.NotFound","Parameters":[],"FieldName":null,"Metadata":{},"FieldParameter":null},"RawParameters":[],"NamedParameters":{},"Field":null}],"Keys":["User.NotFound"]""";
 
     private const string MissingMessages =
-        ""","ValidationMessages":[{"TranslationKey":"User.Missing","Parameters":["7"],"KeyDefinition":{"Key":"User.Missing","TranslationKey":"User.Missing","Parameters":[{"Name":"Id","Type":1,"DefaultValue":null,"IsSensitive":false}],"FieldName":null,"Metadata":{},"FieldParameter":null},"RawParameters":[7],"NamedParameters":{"Id":7},"RedactedParameters":["7"],"RedactedNamedParameters":{"Id":7},"Field":null,"RedactedField":null}],"Keys":["User.Missing"]""";
+        ""","ValidationMessages":[{"TranslationKey":"User.Missing","Parameters":["7"],"KeyDefinition":{"Key":"User.Missing","TranslationKey":"User.Missing","Parameters":[{"Name":"Id","Type":1,"DefaultValue":null,"IsSensitive":false}],"FieldName":null,"Metadata":{},"FieldParameter":null},"RawParameters":[7],"NamedParameters":{"Id":7},"Field":null}],"Keys":["User.Missing"]""";
 
     private const string FailedResult = """{"IsSuccessful":false,"IsFailure":true""" + NotFoundMessages + "}";
 

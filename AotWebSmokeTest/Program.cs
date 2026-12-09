@@ -79,6 +79,9 @@ internal static class OrderKeys
     public static readonly ValidationKeyDefinition RateLimited = ValidationKeyDefinition.Create("Order.RateLimited")
         .WithHttpStatus(429).WithRetryAfter(TimeSpan.FromSeconds(30)).WithProblemCode("rate_limited")
         .WithResponseHeader("X-RateLimit-Policy", m => m.TranslationKey);
+
+    public static readonly ValidationKeyDefinition CouponRejected = ValidationKeyDefinition.Create("Order.CouponRejected",
+        new ValidationParameter("Code", ParameterType.String)).WithFieldParameter("Code").WithSensitiveParameter("Code");
 }
 
 /// <summary>Registered in the app's JSON context, so it serializes as a problem extension.</summary>
@@ -156,6 +159,7 @@ internal static class Orders
         app.MapGet("/orders/{id:guid}/archived", (Guid id) => TypedResults.Ok(id)).Produces(404);
         app.MapGet("/orders/draft", () => TypedResults.Ok(Result.Ok(new CreateOrder("Lamp", 2))));
         app.MapGet("/orders/draft/failed", () => TypedResults.Ok(Result.Error<CreateOrder>(OrderKeys.NameRequired)));
+        app.MapGet("/orders/draft/coupon", () => TypedResults.Ok(Result.Error<CreateOrder>(OrderKeys.CouponRejected, new object?[] { "secret-coupon" })));
     }
 }
 
@@ -192,6 +196,10 @@ internal static class Checks
             """{"value":{"name":"Lamp","quantity":2},"isSuccessful":true,"isFailure":false,"validationMessages":[],"keys":[]}""");
         failures += await ExpectJson(client, "failed Result<T> as a JSON body", Get("/orders/draft/failed"),
             """{"value":null,"isSuccessful":false,"isFailure":true,"validationMessages":[{"translationKey":"Order.NameRequired",""");
+        failures += await ExpectJson(client, "failed Result<T> as a JSON body: sensitive parameter redacted", Get("/orders/draft/coupon"),
+            t => !t.Contains("secret", StringComparison.Ordinal)
+                 && t.Contains(""""parameters":["***"],"""", StringComparison.Ordinal)
+                 && t.Contains(""""rawParameters":["***"],"namedParameters":{"Code":"***"},"field":"***"}"""", StringComparison.Ordinal));
         return failures;
     }
 
@@ -228,11 +236,15 @@ internal static class Checks
     }
 
     /// <summary>Expects 200 with a body that starts with <paramref name="expectedStart"/>.</summary>
-    private static async Task<int> ExpectJson(HttpClient client, string label, HttpRequestMessage request, string expectedStart)
+    private static Task<int> ExpectJson(HttpClient client, string label, HttpRequestMessage request, string expectedStart) =>
+        ExpectJson(client, label, request, t => t.StartsWith(expectedStart, StringComparison.Ordinal));
+
+    /// <summary>Expects 200 with a body that <paramref name="expected"/> accepts.</summary>
+    private static async Task<int> ExpectJson(HttpClient client, string label, HttpRequestMessage request, Func<string, bool> expected)
     {
         using var response = await client.SendAsync(request);
         var text = await response.Content.ReadAsStringAsync();
-        var passed = response.StatusCode == System.Net.HttpStatusCode.OK && text.StartsWith(expectedStart, StringComparison.Ordinal);
+        var passed = response.StatusCode == System.Net.HttpStatusCode.OK && expected(text);
         return Report(label, passed, $"{(int)response.StatusCode} {text}");
     }
 
