@@ -41,12 +41,12 @@ public class Startup
         .AddSupportedUICultures(supportedCultures);
     });
     
-    // Register the translator, just a basic IStringLocalizer wrapper with culture fallback to our default culture
-    services.AddSingleton<ITranslator, Translator>();
-
-    // ResultException -> ProblemDetails, translated through the resx adapter. The status comes from the
-    // key (see ValidationKeys.User.NotFound), so controllers call ThrowIfFailure() and nothing else.
-    services.AddResultProblemDetails<ResxResultMessageTranslator>();
+    // ResultException -> ProblemDetails, translated from Translations.*.resx by the package's IStringLocalizer
+    // translator. There is no neutral Translations.resx, so a key missing in the request culture falls back to
+    // the default culture, then to the key. The status comes from the key (see ValidationKeys.User.NotFound),
+    // so controllers call ThrowIfFailure() and nothing else.
+    services.AddResultProblemDetails<StringLocalizerResultMessageTranslator<Translations.Translations>>();
+    services.Configure<StringLocalizerResultMessageTranslatorOptions>(options => options.DefaultCulture = Culture.Default);
 
     // Every AbstractValidator<T> in this assembly runs against matching action arguments before the action,
     // and against minimal API arguments on endpoints marked WithResultValidation() (see MinimalUserEndpoints).
@@ -65,7 +65,8 @@ public class Startup
     app.UseCors();
     app.UseHttpsRedirection();
     
-    // sets the culture correct per request
+    // Sets the culture per request. It must run before UseExceptionHandler: the handler translates after the
+    // inner pipeline has unwound, so a later UseRequestLocalization has already restored the default culture.
     app.UseRequestLocalization();
     
     app.UseExceptionHandler();

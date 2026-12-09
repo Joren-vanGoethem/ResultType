@@ -14,7 +14,7 @@
   -->
   <PropertyGroup>
     <RuntimeAsync Condition="'$(RuntimeAsync)' == ''">false</RuntimeAsync>
-    <_JvRuntimeAsyncProject Condition="'$(MSBuildProjectName)' == 'JV.ResultUtilities' or '$(MSBuildProjectName)' == 'JV.ResultUtilities.AspNetCore'">true</_JvRuntimeAsyncProject>
+    <_JvRuntimeAsyncProject Condition="'$(MSBuildProjectName)' == 'JV.ResultUtilities' or '$(MSBuildProjectName)' == 'JV.ResultUtilities.AspNetCore' or '$(MSBuildProjectName)' == 'JV.ResultUtilities.AspNetCore.OpenApi'">true</_JvRuntimeAsyncProject>
     <Features Condition="'$(RuntimeAsync)' == 'true' and '$(_JvRuntimeAsyncProject)' == 'true'">$(Features);runtime-async=on</Features>
   </PropertyGroup>
 

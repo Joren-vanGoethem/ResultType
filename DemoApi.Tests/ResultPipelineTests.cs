@@ -33,9 +33,11 @@ public class ResultPipelineTests : IClassFixture<WebApplicationFactory<Program>>
         Assert.Equal(404, body.GetProperty("status").GetInt32());
         Assert.Equal($"User '{id}' was not found.", body.GetProperty("detail").GetString());
         Assert.True(body.TryGetProperty("traceId", out _));
+        Assert.Equal("user_not_found", body.GetProperty("code").GetString());
 
         var entry = body.GetProperty("validation")[0];
         Assert.Equal("User.NotFound", entry.GetProperty("key").GetString());
+        Assert.Equal("user_not_found", entry.GetProperty("code").GetString());
         Assert.Equal(id.ToString(), entry.GetProperty("parameters").GetProperty("Id").GetString());
     }
 

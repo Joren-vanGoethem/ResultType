@@ -6,6 +6,7 @@ A practical guide to every feature in JV.ResultUtilities, with real-world exampl
 
 - [Result Creation](#result-creation)
 - [Accessing Values Safely](#accessing-values-safely)
+  - [Switching with AsUnion](#switching-with-asunion)
 - [Functional Combinators](#functional-combinators)
   - [Map](#map)
   - [Bind](#bind)
@@ -30,14 +31,30 @@ A practical guide to every feature in JV.ResultUtilities, with real-world exampl
   - [Matching on Keys](#matching-on-keys)
   - [Lenient Creation](#lenient-creation)
   - [Raw Parameters](#raw-parameters)
+  - [Sensitive Parameters](#sensitive-parameters)
+  - [Problem Codes and Response Headers](#problem-codes-and-response-headers)
+  - [Enum-like Parameters](#enum-like-parameters)
 - [Validation Pipeline](#validation-pipeline)
   - [Sync Rules](#sync-rules)
   - [Async Rules](#async-rules)
   - [Short-Circuit Mode](#short-circuit-mode)
 - [Exception Bridging](#exception-bridging)
+  - [Logging a Failure's Keys](#logging-a-failures-keys)
+  - [Ending a Method with a Failure](#ending-a-method-with-a-failure)
+  - [Extensions on a Thrown Failure](#extensions-on-a-thrown-failure)
+- [ASP.NET Core (JV.ResultUtilities.AspNetCore)](#aspnet-core-jvresultutilitiesaspnetcore)
+  - [Choosing one status for several messages](#choosing-one-status-for-several-messages)
+  - [Runtime fields in `errors` and `validation`](#runtime-fields-in-errors-and-validation)
+  - [Problem codes, headers, extensions and enrichers](#problem-codes-headers-extensions-and-enrichers)
+  - [Unexpected exceptions and failure observers](#unexpected-exceptions-and-failure-observers)
+  - [OpenAPI problem responses and problem types](#openapi-problem-responses-and-problem-types)
 - [Async Pipelines](#async-pipelines)
   - [Passing a cancellation token](#passing-a-cancellation-token)
   - [Performance](#performance)
+- [Testing (JV.ResultUtilities.Testing)](#testing-jvresultutilitiestesting)
+  - [Result Assertions](#result-assertions)
+  - [Finding Every Key](#finding-every-key)
+  - [Translation Coverage](#translation-coverage)
 
 ---
 
@@ -111,6 +128,51 @@ var dto = orderResult
 - `Match` when you need to produce a final value (e.g., an HTTP response) from either case
 - `Map`/`Bind` chains when you're transforming data through multiple steps
 - `IsSuccessful` + `.Value` only in performance-critical code where you control both sides
+
+### Switching with AsUnion
+
+`result.AsUnion()` views a `Result<T>` as a C# 15 union of `T` or `ResultFailure`. Switch over it with a `switch` expression, and the compiler checks that you handled both outcomes: you need no discard arm, and leaving one out is warning `CS8509` (an error under `TreatWarningsAsErrors`). Unlike `Match`, the arms are not delegates: they can `await`, take `when` guards and use the method's locals without a closure. `AsUnion` is in `JV.ResultUtilities.Extensions`, next to `Match`.
+
+```c#
+Result<Order> orderResult = GetOrder(orderId);
+
+IActionResult response = orderResult.AsUnion() switch
+{
+    Order order => Ok(MapToDto(order)),
+    ResultFailure f when f.HasError(OrderKeys.NotFound) => NotFound(f.Keys),
+    ResultFailure f => BadRequest(f.Keys),
+};
+```
+
+`ResultFailure` holds the result's messages: `Messages`, `Keys` (the translation keys, in order), and `HasError(key)`, which matches keys the way `result.HasError(key)` does.
+
+The view is a struct that copies nothing, and the compiler matches it through non-boxing `TryGetValue` members, so a switch over a `Result<int>` allocates 0 bytes. `Result<T>` itself is unchanged: `Value`, `Match`, `is Result<int>` patterns and its JSON shape all work as before. Serialize the result, not the view.
+
+The cases are types, not tags. Three things follow:
+
+- **A successful `null` value matches the `null` arm**, not the `T` arm. For a `Result<string?>` the compiler asks for that arm (`CS8655`):
+  ```c#
+  string text = nameResult.AsUnion() switch
+  {
+      string name => name,
+      ResultFailure f => f.Keys[0],
+      null => "(no name)",   // a successful result holding null
+  };
+  ```
+- **A generic `T` needs a `null` arm too**, because `T` may be a nullable type:
+  ```c#
+  static string Describe<T>(Result<T> result) => result.AsUnion() switch
+  {
+      T value => $"ok: {value}",
+      ResultFailure f => $"failed: {string.Join(", ", f.Keys)}",
+      null => "ok: null",
+  };
+  ```
+- **When a `ResultFailure` is also a `T`** (`Result<ResultFailure>`, `Result<object>`), the `ResultFailure` arm matches a failure and a successful value of type `ResultFailure` alike, so the view cannot tell them apart. Check `IsSuccessful` or use `Match` for those.
+
+`default(ResultUnion<T>)` matches only `null`; always get the view from `AsUnion()`. The non-generic `Result` has no view: it has no value to read on the wrong branch, so `if (result.IsFailure)` or `Match` already covers it.
+
+**Use AsUnion when:** you want an exhaustive `switch` with `when` guards, or arms that `await`. `Result<T>` itself may become the union in a later major version, so `result switch { … }` works without `AsUnion()`; that change alters existing patterns and the JSON shape, so it waits for the language feature to settle.
 
 ---
 
@@ -464,9 +526,11 @@ ValidationMessage.Create(AllDefaultsKey); // uses all defaults
 
 For anonymous objects and other plain objects, the library looks up the type's readable properties once and caches that list per type. Reading the values still uses reflection (`PropertyInfo.GetValue`) on every message, so the cache removes the property lookup, not all reflection cost.
 
+Any other enumerable, such as a `List<T>` or an `int[]`, fills the parameters by position when it has one item per parameter. Otherwise it is one value when the single target parameter accepts it as a whole, and a property bag read by name when it does not. So `new List<int> { 1, 2, 3 }` for a key with one int parameter `Count` resolves to the list's `Count` property, `3`. `ValidateParameters`, `ResolveParameterValues`, `FormatParameters` and `Create` share this decision, so a value `ValidateParameters` accepts never makes `Create` throw. See [Other Enumerables](Validation-System.md#6-other-enumerables).
+
 ### Trimming and Native AOT
 
-Both packages set `IsAotCompatible`, so they build with the trim and AOT analyzers and report no warnings. In your own trimmed or Native AOT app, what matters is which overload a call binds to.
+Every package sets `IsAotCompatible`, so each builds with the trim and AOT analyzers and reports no warnings. In `JV.ResultUtilities.Testing`, only a call to `ValidationKeyCatalog.FromAssemblyClosure` warns, because that method is marked `[RequiresUnreferencedCode]`; see [Testing](#testing-jvresultutilitiestesting). In your own trimmed or Native AOT app, what matters is which overload a call binds to.
 
 These calls are safe and raise no warning:
 
@@ -522,6 +586,49 @@ var fieldName = message.KeyDefinition.FieldName; // "email"
 
 **Use FieldName when:** your API returns validation errors that a frontend needs to map to specific form fields.
 
+`FieldName` is fixed per key. When the field is known only at runtime, such as `tags[2]` or
+`references[0].url`, attach it to the message instead. A key can name the parameter that holds the field:
+
+```c#
+private static readonly ValidationKeyDefinition TagInvalid =
+    ValidationKeyDefinition.Create("tag.invalid")
+    .WithStringParameter("path")
+    .WithStringParameter("value")
+    .WithFieldParameter("path");     // after the builder that declares "path"
+
+var message = ValidationMessage.Create(TagInvalid, "tags[2]", "x y");
+var field = message.Field;           // "tags[2]"
+```
+
+Or attach the field where you create the failure, to one message or to every message of a result:
+
+```c#
+var single = ValidationMessage.Create(EmailRequiredKey).AtField("contacts[3].email");
+var failure = Result.Error(EmailRequiredKey).AtField("contacts[3].email");
+var typed = Result<User>.Error(EmailRequiredKey).AtField("contacts[3].email");
+```
+
+`message.Field` resolves the field. The first of these that is set wins:
+
+1. the field `AtField` attached to the message;
+2. the value of the key's field parameter, unless it is empty or whitespace;
+3. the key's `FieldName`;
+4. none: `Field` is `null`.
+
+- `AtField` returns a copy. The message keeps its runtime type, key and parameters; calling `AtField`
+  again replaces the field. `Result.AtField` and `Result<T>.AtField` set the field on **every** message of
+  a failure, replacing the field each message had. On a successful result they return the result unchanged.
+- `WithFieldParameter` throws `ArgumentException` when the key declares no parameter with that name, as
+  `WithSensitiveParameter` does. It stores the name in `Metadata` under `ValidationKeyMetadata.FieldParameter`,
+  so later `With…` calls keep it; `key.FieldParameter` reads it back.
+- The field is kept as given. `FieldPath` converts between names and RFC 6901 JSON pointers:
+  `FieldPath.ToJsonPointer("references[0].url")` is `/references/0/url`, and `FieldPath.ToName` converts back.
+  A field that already starts with `/` is already a pointer, and `ToJsonPointer` returns it unchanged.
+  Inside a segment, `~` becomes `~0` and `/` becomes `~1`.
+- If the field parameter is also sensitive ([Sensitive Parameters](#sensitive-parameters)),
+  `message.RedactedField` is `***`, and the problem body shows that. `Field` keeps the real value. A field
+  from `AtField` or `FieldName` is never redacted.
+
 ### Key Metadata
 
 Attach arbitrary, immutable metadata to a key so a consuming layer can read semantics the core library
@@ -537,10 +644,37 @@ private static readonly ValidationKeyDefinition NotFoundKey =
 
 // At the API boundary — on the key, a message, or the whole result:
 if (message.KeyDefinition.TryGetHttpStatusCode(out var status)) ...
-if (result.TryGetHttpStatusCode(out var status))      // highest status across its messages
-    response.StatusCode = (int)status;                 // 409 outranks 404, 5xx outranks 4xx
+if (result.TryGetHttpStatusCode(out var status))      // one status for all its messages
+    response.StatusCode = (int)status;                 // see the rule below
 // else fall back to 400
 ```
+
+When a failure carries several statuses, `WithHttpStatusPriority(int)` says which key decides:
+
+```c#
+private static readonly ValidationKeyDefinition ShippedKey =
+    ValidationKeyDefinition.Create("order.shipped")
+    .WithHttpStatusCode(HttpStatusCode.Conflict);
+
+private static readonly ValidationKeyDefinition OrderNotFoundKey =
+    ValidationKeyDefinition.Create("order.not.found")
+    .WithHttpStatusCode(HttpStatusCode.NotFound)
+    .WithHttpStatusPriority(1);                        // "not found" outranks every other refusal
+
+Result.Create([ValidationMessage.Create(ShippedKey), ValidationMessage.Create(OrderNotFoundKey)])
+    .GetHttpStatusCode();                              // NotFound; without the priority, Conflict
+```
+
+`result.TryGetHttpStatusCode` applies one rule, `HttpStatusSelection.SelectStatus`:
+
+1. Only messages whose key declares a status take part. With none, it returns `false`.
+2. The key with the highest priority wins. A key without `WithHttpStatusPriority` has priority 0, so a
+   negative priority yields to every other key.
+3. On a tie, the highest status wins: 409 outranks 404, and a 5xx outranks a 4xx.
+
+The ASP.NET Core exception handler applies the same rule, so for the same failure it answers
+`result.GetHttpStatusCode()`, or its default status when that is `null`. See
+[ASP.NET Core](#aspnet-core-jvresultutilitiesaspnetcore) for the handler options that refine it.
 
 Anything else goes through the general bag:
 
@@ -551,10 +685,27 @@ var key = ValidationKeyDefinition.Create("user.email.taken")
 key.TryGetMetadata<string>("severity", out var severity);  // "warning"
 ```
 
-`WithMetadata` / `WithHttpStatusCode` return a copy (like `WithFieldName`), replace an existing entry with
-the same name, and survive further `With…` calls in either order. `ValidationKeyMetadata.HttpStatusCode`
-is the entry name the typed helpers use, so a value stored by hand under it (an `int` or an
-`HttpStatusCode`) is read back the same way.
+`WithMetadata` / `WithHttpStatusCode` return a copy (like `WithFieldName`) and replace an existing entry
+with the same name. Every `With…Parameter` builder keeps the `FieldName` and `Metadata` of the key it
+extends, so you can annotate a key at any point in the chain. These two keys are equal:
+
+```c#
+var statusFirst = ValidationKeyDefinition.Create("user.not.found")
+    .WithHttpStatusCode(HttpStatusCode.NotFound)
+    .WithFieldName("id")
+    .WithGuidParameter("id");
+
+var statusLast = ValidationKeyDefinition.Create("user.not.found")
+    .WithGuidParameter("id")
+    .WithFieldName("id")
+    .WithHttpStatusCode(HttpStatusCode.NotFound);
+```
+
+`ValidationKeyMetadata.HttpStatusCode` is the entry name the typed helpers use, so a value stored by hand
+under it (an `int` or an `HttpStatusCode`) is read back the same way.
+
+A key can declare more of its response than the status: a machine-readable problem code, response headers
+and `Retry-After`. See [Problem Codes and Response Headers](#problem-codes-and-response-headers).
 
 **Use Metadata when:** the meaning of a key (status code, severity, category) should live next to the key
 instead of in a second registry that has to be kept in sync.
@@ -627,6 +778,9 @@ var text = string.Format(CultureInfo.CurrentCulture, template, args);
 
 Before 11.1.0, `Parameters` used the creating thread's `CurrentCulture`, and string input was parsed with it.
 
+The ASP.NET Core package's `StringLocalizerResultMessageTranslator<TResource>` does this for you when you
+set `FormatParametersInCurrentCulture`; by default it fills the placeholders with the invariant `Parameters`.
+
 ### Matching on Keys
 
 `HasError`, `HasErrorWithPrefix` and `MessagesFor` are defined on `ResultType`, so they work on both
@@ -688,6 +842,120 @@ if (message.RawParameters is [decimal attempted, decimal limit])
 ```
 
 **Use RawParameters when:** you need to programmatically inspect or transform parameter values (not just display them).
+
+### Sensitive Parameters
+
+Mark a parameter sensitive when its value must not reach exception text, logs or audit trails: a URL with
+credentials, a token fragment, user content. Call `WithSensitiveParameter(name)` after the builder that
+declares the parameter, or `WithSensitiveParameters()` to mark every parameter:
+
+```c#
+var FeedUnreachable = ValidationKeyDefinition.Create("Feed.Unreachable")
+    .WithUriParameter("url")
+    .WithIntParameter("attempts")
+    .WithSensitiveParameter("url");
+
+var TokenRejected = ValidationKeyDefinition.Create("Auth.TokenRejected")
+    .WithSensitiveParameters()        // every parameter, also the ones declared after it
+    .WithStringParameter("token");
+
+var failure = Result.Error(FeedUnreachable, new object[] { new Uri("https://admin:s3cr3t@feeds.example.com/rss"), 3 });
+
+failure.ToStringWithParameters();                // "ValidationKey: Feed.Unreachable Parameters: ***, 3"
+new ResultException(failure).Message;            // the same text
+failure.ValidationMessages[0].Parameters;        // ["https://admin:s3cr3t@feeds.example.com/rss", "3"]
+failure.ValidationMessages[0].RedactedParameters; // ["***", "3"]
+```
+
+- `MapToErrorMessage()`, and through it `ResultException.Message` and `ToStringWithParameters()`, show
+  `ValidationParameter.RedactedValue` (`"***"`) in place of the value. `ToString()` shows keys only, as before.
+- `Parameters`, `NamedParameters` and `RawParameters` keep the real value, so a translator still receives
+  it and a message shown to the caller can include it when the key's author writes it into the template.
+- `RedactedParameters` and `RedactedNamedParameters` are the redacted forms. Use them when you write
+  parameters to a log yourself.
+- An unknown name throws `ArgumentException` when the key is built, so a typo fails at startup rather than
+  leaking. The marks survive later `WithFieldName`, `WithMetadata`, `WithHttpStatusCode` and
+  `With…Parameter` calls.
+- With `WithSensitiveParameters()`, a lenient message's surplus values are redacted too.
+- A key that marks nothing renders exactly as before.
+- Building the parameter by hand: `new ValidationParameter("url", ParameterType.Uri, null, isSensitive: true)`.
+
+**Use sensitive parameters when:** a value is useful to the translated message but must not end up in logs.
+In ASP.NET Core the `validation[].parameters` extension redacts it too (see
+[ASP.NET Core](#aspnet-core-jvresultutilitiesaspnetcore)).
+
+### Problem Codes and Response Headers
+
+Status is not the only HTTP fact a key can carry. Three more helpers store well-known metadata next to the
+key, so no second table keyed on the key string is needed:
+
+```c#
+private static readonly ValidationKeyDefinition RateLimitedKey =
+    ValidationKeyDefinition.Create("api.rate.limited")
+    .WithIntParameter("limit")
+    .WithHttpStatusCode((HttpStatusCode)429)
+    .WithRetryAfter(TimeSpan.FromSeconds(30))                        // Retry-After: 30
+    .WithProblemCode("rate_limited")                                 // "code": "rate_limited"
+    .WithResponseHeader("X-RateLimit-Policy", "per-user")            // a fixed value
+    .WithResponseHeader("X-RateLimit-Limit",                         // computed per message
+        m => m.NamedParameters["limit"]?.ToString() ?? "0");
+
+RateLimitedKey.GetProblemCode();                                    // "rate_limited"
+RateLimitedKey.GetRetryAfter();                                     // 00:00:30
+RateLimitedKey.GetResponseHeaders();                                // the two declared headers
+
+ValidationMessage.Create(RateLimitedKey, 100).ResolveResponseHeaders();
+// [X-RateLimit-Policy: per-user, X-RateLimit-Limit: 100, Retry-After: 30]
+```
+
+- `WithProblemCode(code)` stores a stable code a client branches on instead of the translated text. Read it
+  with `TryGetProblemCode` / `GetProblemCode` on the key or on a message.
+- `WithResponseHeader(name, value)` takes a fixed value or a `Func<ValidationMessage, string>`. The delegate
+  stays in process and needs no reflection, so it is safe under Native AOT. It sees the real parameter
+  values, sensitive ones included, so do not echo a sensitive parameter into a header. The name must be an
+  RFC 9110 token and a fixed value cannot contain CR, LF or NUL; both are checked when you declare the
+  header. A computed value is checked when it is rendered. Declaring a name again, in any case, replaces
+  the earlier value in its place.
+- `WithRetryAfter(delay)` sends `Retry-After` in delay-seconds, rounded up to the next whole second
+  (1.2 s → `2`), so a client never retries early. `TimeSpan.Zero` sends `0`; a negative delay throws
+  `ArgumentOutOfRangeException`. It replaces a `Retry-After` declared with `WithResponseHeader`.
+- `message.ResolveResponseHeaders()` renders every declared header for one message, then `Retry-After`.
+- Like the status, the entries survive every later `With…` call, in either order. They live under
+  `ValidationKeyMetadata.ProblemCode`, `ValidationKeyMetadata.ResponseHeaders` and
+  `ValidationKeyMetadata.RetryAfter`.
+
+The core never writes a response. The ASP.NET Core package writes the code and the headers of the message
+that decided the status; see [Problem codes, headers, extensions and enrichers](#problem-codes-headers-extensions-and-enrichers).
+
+### Enum-like Parameters
+
+`WithEnumParameter(name)` accepts any `System.Enum` value and nothing else. `WithEnumParameter<TEnum>(name)`
+accepts instances of `TEnum` only: an enum, or an enum-like class such as a smart enum whose `ToString()`
+names the value. The text in `Parameters` is that `ToString()`.
+
+```c#
+var wrongState = ValidationKeyDefinition.Create("order.wrong.state").WithEnumParameter<OrderState>("state");
+
+var text = ValidationMessage.Create(wrongState, OrderState.Shipped).Parameters;   // ["Shipped"]
+ValidationMessage.Create(wrongState, "Shipped");   // throws ArgumentException: a string is not an OrderState
+
+public sealed class OrderState
+{
+    public static readonly OrderState Shipped = new("Shipped");
+    private OrderState(string name) => Name = name;
+    public string Name { get; }
+    public override string ToString() => Name;
+}
+```
+
+A declared type is required on purpose. A rule such as "any value with a meaningful `ToString()`" would also
+accept a record or an anonymous object, and a one-parameter key would then take `new { state = … }` as the
+value itself instead of reading its `state` property. A typed enum parameter also rejects a value of another
+enum type, which the untyped one accepts.
+
+- `WithSensitiveParameter(name)` and `WithSensitiveParameters()` keep the declared type. By hand:
+  `new ValidationParameter("state", typeof(OrderState), null, isSensitive: true)`.
+- `ValidationParameter.EnumType` is not serialized, so a serialized failed result keeps its shape.
 
 ---
 
@@ -838,6 +1106,76 @@ There is one exception type, `ResultException`, for both `Result` and `Result<T>
 
 **Use exception bridging when:** you need to interop with code that expects exceptions (middleware, third-party libraries, top-level error handlers). Prefer staying in the Result world for your own code.
 
+### Logging a Failure's Keys
+
+Every `Result` and `Result<T>` has `Keys`: the translation keys of its messages, in order, as an `IReadOnlyList<string>`. It is the same list as `ResultException.Keys`, and it is empty on success. Pass it to a `{Keys}` placeholder and a structured logger records a list, not a joined string:
+
+```c#
+Result result = await syncService.RunAsync(ct);
+if (result.IsFailure)
+    logger.LogWarning("Sync failed: {Keys}", result.Keys);   // Keys = ["Sync.Timeout", "Sync.Conflict"]
+```
+
+You do not have to throw first, or write `string.Join("; ", result.ValidationMessages.Select(m => m.TranslationKey))`.
+
+### Ending a Method with a Failure
+
+`ThrowIfFailure()` throws only on failure, so the compiler cannot know the method ends there. A non-void method that calls it last fails with `CS0161: not all code paths return a value`. Write `throw failure.ToException();` instead. `ToException()` returns the `ResultException` that `ThrowIfFailure()` would throw, and the `throw` statement ends the method:
+
+```c#
+public User Load(Guid id)
+{
+    Result<User> user = repository.Find(id);
+    if (user.IsSuccessful) return user.Value;
+    throw user.ToException();      // no dead `return null;` or UnreachableException after it
+}
+```
+
+`Throw()` throws that same exception and is marked `[DoesNotReturn]`. Nullable analysis therefore treats the code after it as unreachable:
+
+```c#
+public int NameLength(string? name, Result failure)
+{
+    if (name is null) failure.Throw();
+    return name.Length;            // no CS8602: the compiler knows name is not null here
+}
+```
+
+The C# compiler's reachability and definite-assignment rules ignore `[DoesNotReturn]`. A non-void method that ends with `failure.Throw();` still fails with CS0161, so end it with `throw failure.ToException();`.
+
+Both members take any `ResultType` and require a failed result. A successful result throws `InvalidOperationException`, because it has no messages to throw. `Throw()` throws it too, because a `[DoesNotReturn]` method never returns. To throw only on failure, call `ThrowIfFailure()`.
+
+### Extensions on a Thrown Failure
+
+A `ResultException` can carry extra members for the problem body, such as a readiness report next to a
+503. `ResultException.Extensions` is an `IReadOnlyDictionary<string, object?>`, empty unless you add some:
+
+```c#
+var readiness = await health.CheckAsync(ct);
+check.ThrowIfFailure(new { readiness });                       // body gets "readiness": { … }
+
+throw failure.ToException()
+    .WithExtension("readiness", readiness)
+    .WithExtension("retryable", true);
+
+check.ThrowIfFailure(new Dictionary<string, object?> { ["readiness"] = readiness });
+```
+
+- `ThrowIfFailure(extensions)` works on `Result` and `Result<T>`, and only throws on failure; on success
+  it reads nothing. An anonymous object's properties are read from its static type, which the trimmer
+  keeps, so the call is safe under Native AOT, like `Result.Error(key, new { id })`. A
+  `string`-to-`object` dictionary is copied entry by entry; any other collection or a string throws
+  `ArgumentException`.
+- `WithExtension(name, value)` and `WithExtensions(dictionary)` return a new exception with the same
+  messages and `Message`, and leave the original unchanged. A name added again replaces the earlier value.
+  Call them before you throw: the new exception has no stack trace until it is thrown.
+- `new ResultException(messages, extensions)` builds one directly. The other constructors are unchanged.
+- An extension cannot take a name the problem body writes itself: `type`, `title`, `status`, `detail`,
+  `instance`, `traceId`, `requestId`, `errors`, `validation` or `code`, in any case
+  (`ResultException.ReservedExtensionNames`). Such a name throws `ArgumentException` where the exception
+  is made, so the mistake shows at the throw site and never silently loses a member.
+- Under Native AOT, add each extension value's type to the app's `JsonSerializerContext`.
+
 ---
 
 ## ASP.NET Core (JV.ResultUtilities.AspNetCore)
@@ -845,21 +1183,34 @@ There is one exception type, `ResultException`, for both `Result` and `Result<T>
 A separate package turns `ThrowIfFailure()` into an HTTP answer:
 
 ```c#
-builder.Services.AddResultProblemDetails<ResxResultMessageTranslator>();  // handler + ProblemDetails
+builder.Services.AddLocalization();                                        // IStringLocalizer<Messages> over .resx
+builder.Services.AddResultProblemDetails<StringLocalizerResultMessageTranslator<Messages>>();  // handler + ProblemDetails
 builder.Services.AddResultValidation(typeof(Program).Assembly);            // AbstractValidator<T> as a filter
+app.UseRequestLocalization("en", "nl");                                    // before UseExceptionHandler
 app.UseExceptionHandler();
 ```
 
 In a trimmed or Native AOT app, register each validator with `AddResultValidator<TValidator>()`. The assembly scan reflects over every type and is marked `[RequiresUnreferencedCode]`.
 
 - `WithHttpStatus(404)` on a key makes every failure carrying it a 404; `options.MapStatus(key, code)`
-  does the same for keys you do not own. Mixed statuses fall back to the default (400) unless a 5xx is
-  among them.
+  does the same for keys you do not own. Mixed statuses follow the core's rule: the highest
+  `WithHttpStatusPriority` first, then the highest status. See
+  [Choosing one status for several messages](#choosing-one-status-for-several-messages).
 - The body is RFC 9457 `application/problem+json` with `detail` (translated messages joined), `errors`
   (field → messages, ASP.NET's own shape) and `validation` (key, field, message, named parameters).
-- Only `ResultException` is handled; other exceptions stay with the framework's default handling, so no
-  exception message ever leaks through this package.
-- `IResultMessageTranslator` is the one interface you implement to translate keys.
+- By default only `ResultException` is handled; other exceptions stay with the framework's default
+  handling. `HandleUnexpectedExceptions` and `MapException<T>()` answer them with the same body shape
+  instead ([Unexpected exceptions and failure observers](#unexpected-exceptions-and-failure-observers)).
+  Either way no exception message ever leaks through this package.
+- A client that does not accept JSON, such as a browser sending `Accept: text/html`, gets the key's
+  status (400, 404, …) with an empty body, and nothing is logged as an unhandled error. Register an
+  `IProblemDetailsWriter` for its media type to send it a body.
+- `IResultMessageTranslator` is the one interface that translates keys. For `.resx` files, register the
+  shipped `StringLocalizerResultMessageTranslator<TResource>`; for another source, implement the interface.
+- A parameter the key marks sensitive ([Sensitive Parameters](#sensitive-parameters)) shows as `***` in
+  `validation[].parameters`, in `KeyWithParametersResultMessageTranslator`'s text and in the hub filter's
+  key part. The handler's log line carries keys only, and the exception it may log is redacted. A real
+  translator still receives the value, so `detail` shows it where its template asks for it.
 
 Minimal API endpoints get the same validation and the same body without an exception:
 
@@ -882,11 +1233,287 @@ users.MapGet("/{id:guid}", async (Guid id, IUserService service, CancellationTok
 - The exception handler, the endpoint filter and `ToProblemResult()` all build the body in
   `ResultProblemDetailsFactory`, so a client that accepts JSON gets the same body from all three. The new
   paths log under the factory's category, pass no exception to `CustomizeProblemDetails`, and write JSON
-  even when `Accept` excludes it.
+  even when `Accept` excludes it, where the exception handler writes no body.
 - Under Native AOT, add enum parameter types to the app's `JsonSerializerContext`; the package's own
   context covers the other parameter types.
 
-See the package README for the full body and options.
+The body's `traceId` is the 32-hex W3C trace id of the current `Activity`, the value your logs and trace
+backend index on, or the request id when no `Activity` is current:
+
+```c#
+builder.Services.AddResultProblemDetails(options =>
+{
+    options.TraceIdFormat = ResultTraceIdFormat.TraceParent;   // "00-<trace>-<span>-01" instead
+    options.TraceIdResponseHeader = "X-Trace-Id";               // same value as a response header
+});
+```
+
+- ASP.NET Core's default problem writer replaces `traceId` with the `traceparent`. `AddResultProblemDetails`
+  puts the package's value back in a step it chains in front of your own `CustomizeProblemDetails`, so
+  your callback still runs, last. The framework's own 500 bodies keep the `traceparent`.
+- Set the header through `TraceIdResponseHeader`, not a middleware: `UseExceptionHandler` clears the
+  response headers before the handler runs.
+
+Controllers and SignalR hubs get the same answer without a hand-built body:
+
+```c#
+// Controller: the thrown body, returned
+return result.IsSuccessful ? Ok(result.Value) : this.ResultProblem(result);
+
+// Hubs: a thrown ResultException reaches the client as a HubException with the translated messages
+builder.Services.AddSignalR().AddResultHubFilter();
+```
+
+- `this.ResultProblem(result)` returns an `ObjectResult` with the status and body the exception handler
+  writes for the same failure. `this.ResultProblem(result, statusCode: 409)` overrides the status.
+- Without `AddResultHubFilter()`, the hub client receives SignalR's generic
+  `An unexpected error occurred invoking 'X' on the server.` With it, the message carries the translated
+  text only; `ErrorFormat` adds keys or parameters.
+- Every path builds its body with the registered `IResultProblemDetailsFactory`. Register your own to
+  change the body everywhere at once, or inject it to build a body yourself:
+  `factory.Create(httpContext, result, statusCode: 410)`.
+- A host without translations registers `AddResultProblemDetails<KeyWithParametersResultMessageTranslator>()`,
+  and `detail` reads `User.NotFound (3f2c…)` instead of `User.NotFound`.
+- Call `UseRequestLocalization` before `UseExceptionHandler`. The handler translates after the pipeline
+  has unwound, so a later `UseRequestLocalization` leaves `detail` in the default culture.
+- Code outside the handler (a health endpoint, a hub, a controller hint) translates with the handler's
+  rules through extension methods on `IResultMessageTranslator`: `Describe(failure)` equals the `detail` of
+  every answer path for the same failure, `TryTranslate(message, out var text)` returns `false` when no
+  resource exists, and `Translate(key, parameters)` builds the message for you.
+
+```c#
+app.MapGet("/users/{id:guid}/status", async (Guid id, IUserService users, IResultMessageTranslator translator, CancellationToken ct) =>
+{
+    var result = await users.GetAsync(id, ct);
+    return result.IsSuccessful ? "active" : translator.Describe(result);   // the handler's detail, as text
+});
+```
+
+See the package README for the full body and options, and its Translation section for the translator's
+lookup order and options.
+
+### Choosing one status for several messages
+
+The handler gives each message a status: the one its key declares, else `options.MapStatus`, else
+`options.DefaultStatusCode` (400). It then picks the response status with the first of these that applies:
+
+1. `options.MessageStatusSelector`, which sees each message paired with its status.
+2. `options.StatusSelector`, which sees the statuses only.
+3. The default rule, the same one `result.GetHttpStatusCode()` applies, with one tier added on top:
+   1. the key listed first in `options.StatusPrecedence(...)`;
+   2. then the highest `WithHttpStatusPriority` (0 when a key declares none);
+   3. then the highest status.
+
+An explicit status, `this.ResultProblem(result, statusCode: 409)` or `factory.Create(httpContext, result, statusCode: 410)`,
+wins over all three.
+
+```c#
+builder.Services.AddResultProblemDetails(options =>
+{
+    options.MapStatus(LegacyKeys.Locked, 423);                        // keys you do not own
+    options.MapStatus(LegacyKeys.RateLimited, 429);
+    options.StatusPrecedence(LegacyKeys.RateLimited, LegacyKeys.Locked); // first listed wins
+
+    // Or decide yourself, per key, and fall back to the default rule:
+    options.MessageStatusSelector = messages =>
+        messages.Any(m => m.Message.KeyDefinition.Key == LegacyKeys.Locked.Key)
+            ? StatusCodes.Status423Locked
+            : HttpStatusSelection.SelectStatus(messages);
+});
+```
+
+- `StatusPrecedence` ranks the listed keys above every other key, whatever the keys' own priorities say.
+  Keys you do not list keep their priority, below the listed ones. Calling it again appends; a key
+  already listed keeps its place. It matches on the key name, so a copy of the key with more parameters
+  still counts.
+- `MessageStatusSelector` wins over `StatusSelector` when both are set. `HttpStatusSelection.SelectStatus(messages)`
+  inside a selector applies priorities and statuses but not `StatusPrecedence`.
+
+For the same failure, the handler answers `result.GetHttpStatusCode()`, or `DefaultStatusCode` when that
+is `null`. With the default options:
+
+| Messages' statuses | `result.GetHttpStatusCode()` | Handler |
+|---|---|---|
+| 404 + 409 | 409 | 409 |
+| 404 (priority 1) + 409 | 404 | 404 |
+| 404 + 409 (priority −1) | 404 | 404 |
+| 404 (priority 1) + 503 | 404 | 404 |
+| 409 + 503 | 503 | 503 |
+| 404 + a key without a status | 404 | 404 |
+| a key without a status only | `null` | 400 |
+
+The two differ only where the handler sees something the core does not:
+
+- Its options: `MapStatus`, `StatusPrecedence`, a selector, or a `DefaultStatusCode` other than 400.
+- A message whose key declares no status. The core leaves it out. The handler counts it at
+  `DefaultStatusCode`, so it decides the status when it outranks the declared ones: a priority on a key
+  without a status, a negative priority on every declared key, or, when no declared key has a positive
+  priority, a `DefaultStatusCode` above the status the core picks (`DefaultStatusCode = 422` with a 404).
+
+Earlier versions of the handler used a different rule: all equal → that status; any 5xx → the highest;
+otherwise `DefaultStatusCode`. A failure with a 404 and a 409, or with a 404 and a key without a
+status, answered 400. It now answers 409 and 404.
+
+### Runtime fields in `errors` and `validation`
+
+The body groups `errors` by each message's `Field`, and `validation[].field` carries it
+([Field Names](#field-names)). Two messages of one key with different runtime fields get two `errors`
+entries:
+
+```c#
+var failure = Result.Create([
+    ValidationMessage.Create(TagInvalid, "tags[2]", "x y"),
+    ValidationMessage.Create(TagInvalid, "tags[5]", ""),
+]);
+```
+
+```json
+"errors":     { "tags[2]": ["…"], "tags[5]": ["…"] },
+"validation": [{ "key": "tag.invalid", "field": "tags[2]", … }, { "key": "tag.invalid", "field": "tags[5]", … }]
+```
+
+A message with no field goes under `options.UnnamedFieldKey` (`""`), with `"field": null`, as before. Keys
+with only a static `FieldName` give the same body as in 11.0.0.
+
+To send JSON pointers instead of names, set `FieldFormat`:
+
+```c#
+builder.Services.AddResultProblemDetails(options => options.FieldFormat = ResultFieldFormat.JsonPointer);
+```
+
+- `ResultFieldFormat.Name`, the default, writes the field as the message carries it.
+- `ResultFieldFormat.JsonPointer` writes `FieldPath.ToJsonPointer(field)`, so `tags[2]` becomes `/tags/2`
+  and `email` becomes `/email`. A field that starts with `/` stays as it is. `UnnamedFieldKey` is never
+  converted.
+- A sensitive field parameter shows as `***` in both formats.
+- `options.RenderField(message)` returns the field the body shows for one message.
+
+### Problem codes, headers, extensions and enrichers
+
+The package writes what a key declares ([Problem Codes and Response Headers](#problem-codes-and-response-headers))
+and what a thrown failure carries ([Extensions on a Thrown Failure](#extensions-on-a-thrown-failure)) on
+every answer path: the exception handler, `ToProblemResult()`, `WithResultValidation()` and
+`ResultProblem()`. For `RateLimitedKey` above:
+
+```http
+HTTP/1.1 429 Too Many Requests
+Retry-After: 30
+X-RateLimit-Policy: per-user
+
+{ "status": 429, "code": "rate_limited", …,
+  "validation": [{ "key": "api.rate.limited", "field": null, "message": "…", "parameters": { "limit": 100 }, "code": "rate_limited" }] }
+```
+
+- The top-level `code` and the headers come from the message that decided the status,
+  `options.SelectMessage(messages, status)`: with the default rule, the winner of `StatusPrecedence`, then
+  `WithHttpStatusPriority`, then the highest status. With a custom selector, it is the best-ranked message
+  that answers the chosen status; with an explicit status (`ResultProblem(result, 422)`), the message the
+  keys select. Headers of the other messages are not sent: one response, one deciding message.
+- Each `validation` entry carries its own key's `code`. Both `code` members are left out when the key
+  declares none, so a body without codes is unchanged.
+- The headers are on the empty-body answer to `Accept: text/html` too.
+- The handler copies `ResultException.Extensions` into the body. An extension never replaces a member the
+  factory wrote.
+
+For anything metadata cannot say, register an `IResultProblemDetailsEnricher`:
+
+```c#
+public sealed class TenantEnricher(ITenantContext tenant) : IResultProblemDetailsEnricher
+{
+    public ValueTask EnrichAsync(ResultProblemEnrichmentContext context, CancellationToken cancellationToken)
+    {
+        context.ProblemDetails.Extensions["tenant"] = tenant.Id;
+        return ValueTask.CompletedTask;
+    }
+}
+
+builder.Services.AddResultProblemDetailsEnricher<TenantEnricher>();   // scoped by default
+```
+
+- Every registered enricher runs once per answered failure, in registration order, on the thrown and the
+  returned paths. Enrichers come from `HttpContext.RequestServices`, so a scoped enricher works.
+- The context carries `HttpContext`, `Failure`, `Exception` (the thrown `ResultException`, `null` when the
+  failure was returned), `ProblemDetails` and `SelectedMessage`.
+- An enricher runs after the declared headers are set and before the status and body are written, so it
+  can change the body, the status and the headers.
+- `IResultProblemDetailsFactory.Create` and `ResultExceptionHandler.Build` stay synchronous and only build
+  a body, so enrichers do not run there.
+
+### Unexpected exceptions and failure observers
+
+Opt in to answering every other exception with the shape of a Result problem, and observe every failure the
+package answers:
+
+```c#
+builder.Services.AddResultProblemDetails(options =>
+{
+    options.HandleUnexpectedExceptions = true;          // default false: the framework's own 500
+    options.UnexpectedExceptionStatus = 500;            // default 500
+    options.UnexpectedExceptionLogLevel = LogLevel.Error;
+    options.MapException<ApplicationException>(400);    // a fixed status, with or without the option above
+});
+builder.Services.AddResultFailureObserver<AuditObserver>();   // scoped by default
+```
+
+```c#
+public sealed class AuditObserver(ILogger<AuditObserver> logger) : IResultFailureObserver
+{
+    public ValueTask OnFailureAsync(ResultFailureContext context, CancellationToken cancellationToken)
+    {
+        logger.LogInformation("Audit {Kind} {Status} {ExceptionType} {TraceId}", context.Kind, context.ProblemDetails.Status,
+            context.Exception?.GetType().FullName, context.ProblemDetails.Extensions["traceId"]);
+        return ValueTask.CompletedTask;
+    }
+}
+```
+
+- `throw new InvalidOperationException("secret")` answers a 500 with `type`, `title`, `status`, `instance`,
+  `traceId` and `requestId`, and no `detail`: the message never reaches the client. The handler logs the
+  exception at `UnexpectedExceptionLogLevel` with the trace id and the `traceparent`; `UseExceptionHandler`
+  logs nothing for an exception a handler answered.
+- `MapException<T>(status)` matches `T` and its subclasses; the most derived mapped type wins. A
+  `ResultException` keeps its keys' status, a `BadHttpRequestException` keeps its own, and a client abort is
+  never answered (the middleware sets 499 first). An exception answered below 500 logs at
+  `ValidationFailureLogLevel`.
+- Enrichers run for Result failures only. `CustomizeProblemDetails` runs for every answer.
+- Every observer runs once per answered failure, in registration order, after the response is written: a
+  thrown or returned Result failure (`ResultFailure`), a mapped exception (`MappedException`) and an opted-in
+  unexpected one (`UnexpectedException`). It sees the final body, after the enrichers and
+  `CustomizeProblemDetails`. `Exception` is `null` on the returned paths, and `Failure` is `null` for an
+  exception.
+- An observer that throws is logged at `Error` and the next one still runs: a failed audit write never turns
+  a 400 into a 500.
+
+With every option off and no observer registered, nothing changes: a non-Result exception gets the
+framework's 500, with the `traceparent` as `traceId` and no `instance` or `requestId`.
+
+### OpenAPI problem responses and problem types
+
+The `JV.ResultUtilities.AspNetCore.OpenApi` package documents error responses as the body the package writes:
+
+```c#
+builder.Services.AddOpenApi();
+builder.Services.AddResultProblemDetailsOpenApi();   // every document, before or after AddOpenApi
+app.MapOpenApi();
+```
+
+- A 4xx or 5xx response without a body type (`[ProducesResponseType(404)]`, `.Produces(404)`) or with the plain
+  `ProblemDetails` (`.ProducesProblem(404)`) becomes `application/problem+json` with the `ResultProblemDetails`
+  schema: `errors`, `validation` (`key`, `field`, `message`, `parameters`, `code`), `code`, `traceId` and
+  `requestId`. Generated clients can then read the structured errors.
+- A response that declares any other type, `HttpValidationProblemDetails` included, keeps its schema.
+- It is a separate package so that only apps using `Microsoft.AspNetCore.OpenApi` take that dependency. The
+  document also generates under Native AOT.
+
+`ResultProblemTypes.For(status)` is the `type` table every body of the package uses, public so you can build a
+matching problem by hand. It agrees with ASP.NET Core on every status the framework types, and adds 423:
+
+```c#
+var problem = new ProblemDetails { Status = 422, Type = ResultProblemTypes.For(422) };
+// https://tools.ietf.org/html/rfc4918#section-11.2, as Results.Problem(statusCode: 422) writes
+```
+
+A status the table does not cover gets `ResultProblemTypes.AboutBlank`.
 
 ## Async Pipelines
 
@@ -981,3 +1608,57 @@ dotnet run -c Release --project JV.ResultUtilities.Benchmarks -- --filter '*'
 ```
 
 Each benchmark runs twice: against the library built with state machines (`StateMachine`, the baseline) and with runtime async (`RuntimeAsync`). To build the libraries with runtime async yourself, pass `-p:RuntimeAsync=true` to `dotnet build`, `dotnet test` or `dotnet pack`.
+
+## Testing (JV.ResultUtilities.Testing)
+
+A separate package holds the test code that consumers kept writing themselves. It depends on no test framework. A failed assertion throws `ResultAssertionException`, which xUnit, NUnit and MSTest all report as a failed test.
+
+### Result Assertions
+
+```c#
+ResultAssert.Succeeded(result);
+var user = ResultAssert.Succeeded(service.GetUser(id));                      // the value of a Result<T>
+var message = ResultAssert.HasError(result, ValidationKeys.User.NameTooLong); // the first matching message
+ResultAssert.FailedWithExactly(result, ValidationKeys.User.NameTooLong, ValidationKeys.User.EmailInvalid);
+```
+
+`Assert.True(result.HasError(key))` fails with `Expected: True, Actual: False`. A failed `ResultAssert` lists what the result carried:
+
+```text
+Expected a failed result with key 'User.EmailInvalid', but it failed with 1 message:
+  - User.NameTooLong (Name: "a-very-long-name", MaxLength: 10)
+```
+
+`FailedWithExactly` ignores order but counts repeats, and names the `missing` and `unexpected` keys.
+
+The message shows each message's field and parameters from `RedactedField` and `RedactedNamedParameters`, so a parameter marked with `WithSensitiveParameter` prints as `"***"` in test output.
+
+**Use `ResultAssert` when:** a test checks which keys a result failed with. Use `HasError`'s returned message to assert on its parameters.
+
+### Finding Every Key
+
+```c#
+var catalog = ValidationKeyCatalog.FromAssemblyClosure(typeof(ValidationKeys).Assembly);
+```
+
+The catalog reads every static field and static property of type `ValidationKeyDefinition`, public or not, in nested types too. It covers the root assembly and every assembly it references. It does not follow framework assemblies (signed with a Microsoft key). It scans only the assemblies that reference JV.ResultUtilities, so it needs no list of assembly prefixes. A reference that fails to load, or a static initializer that throws, lands in `catalog.Failures` instead of failing the scan. The scan uses reflection and is marked `[RequiresUnreferencedCode]`. `ValidationKeyCatalog.From(keys)` builds a catalog without reflection.
+
+### Translation Coverage
+
+```c#
+var resources = ResxTranslationSource.FromDirectory("../../../../MyApi/Translations", "Translations");
+
+TranslationCoverage.Verify(catalog, resources, [new CultureInfo("en"), new CultureInfo("nl")])
+    .ThrowIfIncomplete();
+```
+
+The report covers four checks:
+
+- A key no culture translates.
+- A key one culture lacks.
+- A resource no key uses.
+- A resource whose `{n}` placeholders are not exactly `{0}` to `{count - 1}` for the key's parameters.
+
+The last check catches a missing parameter in a test, before a user sees it at runtime. The lookup falls back from `nl-BE` to `nl` to the neutral resources, the way `ResourceManager` and `StringLocalizerResultMessageTranslator<TResource>` do. A gap that the translator's `DefaultCulture` would fill is still reported, because the reader would see another language. `ResxTranslationSource` parses the `.resx` XML directly. Implement `ITranslationSource` for translations kept elsewhere. The DemoApi's `TranslationTests` runs this check against its own `.resx` files.
+
+See the [package README](JV.ResultUtilities.Testing/README.md) for every rule.

@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Linq;
+using JV.ResultUtilities.Extensions;
 
 namespace JV.ResultUtilities.ValidationMessage
 {
@@ -27,15 +29,22 @@ namespace JV.ResultUtilities.ValidationMessage
         /// </summary>
         public IReadOnlyDictionary<string, object> Metadata { get; }
 
+        /// <summary>
+        /// Set by <see cref="WithSensitiveParameters"/>: every parameter is sensitive, including those declared
+        /// after it and, for a lenient message, any surplus value.
+        /// </summary>
+        private readonly bool _allParametersSensitive;
+
         private ValidationKeyDefinition(string key, string translationKey,
             IEnumerable<ValidationParameter> parameters, string? fieldName = null,
-            IReadOnlyDictionary<string, object>? metadata = null)
+            IReadOnlyDictionary<string, object>? metadata = null, bool allParametersSensitive = false)
         {
             Key = key ?? throw new ArgumentNullException(nameof(key));
             TranslationKey = translationKey ?? throw new ArgumentNullException(nameof(translationKey));
             Parameters = parameters?.ToList().AsReadOnly() ?? new List<ValidationParameter>().AsReadOnly();
             FieldName = fieldName;
             Metadata = metadata ?? EmptyMetadata;
+            _allParametersSensitive = allParametersSensitive;
         }
 
         /// <summary>
@@ -46,8 +55,100 @@ namespace JV.ResultUtilities.ValidationMessage
             if (string.IsNullOrWhiteSpace(fieldName))
                 throw new ArgumentException($"'{nameof(fieldName)}' cannot be null or whitespace.", nameof(fieldName));
 
-            return new ValidationKeyDefinition(Key, TranslationKey, Parameters, fieldName, Metadata);
+            return new ValidationKeyDefinition(Key, TranslationKey, Parameters, fieldName, Metadata, _allParametersSensitive);
         }
+
+        /// <summary>
+        /// Returns a copy of this key whose parameter <paramref name="name"/> is sensitive: exception text, logs and
+        /// the parameters a problem body echoes show <see cref="ValidationParameter.RedactedValue"/> instead of its
+        /// value, while a translator still receives the real value. Call it after the <c>With…Parameter</c> builder
+        /// that declares the parameter; later <c>With…</c> calls keep the mark.
+        /// </summary>
+        /// <exception cref="ArgumentException">The key declares no parameter named <paramref name="name"/>.</exception>
+        public ValidationKeyDefinition WithSensitiveParameter(string name)
+        {
+            EnsureDeclaresParameter(name, "marking it sensitive");
+
+            var parameters = Parameters.Select(p => p.Name == name ? p.AsSensitive() : p);
+            return new ValidationKeyDefinition(Key, TranslationKey, parameters, FieldName, Metadata, _allParametersSensitive);
+        }
+
+        /// <summary>
+        /// Returns a copy of this key whose parameter <paramref name="name"/> holds the field a message failed on,
+        /// e.g. <c>tags[2]</c> or <c>/steps/3/target</c>, known only when the message is created. A message's
+        /// <see cref="ValidationMessage.Field"/> then reads that value, ahead of <see cref="FieldName"/>. Stored in
+        /// <see cref="Metadata"/> under <see cref="ValidationKeyMetadata.FieldParameter"/>, so later
+        /// <c>With…</c> calls keep it; calling it again replaces the earlier name. Call it after the
+        /// <c>With…Parameter</c> builder that declares the parameter.
+        /// </summary>
+        /// <exception cref="ArgumentException">The key declares no parameter named <paramref name="name"/>.</exception>
+        public ValidationKeyDefinition WithFieldParameter(string name)
+        {
+            EnsureDeclaresParameter(name, "marking it as the field");
+
+            return WithMetadata(ValidationKeyMetadata.FieldParameter, name);
+        }
+
+        /// <summary>
+        /// The name <see cref="WithFieldParameter"/> stored, or null when the key reads its field from
+        /// <see cref="FieldName"/> only.
+        /// </summary>
+        public string? FieldParameter =>
+            TryGetMetadata<string>(ValidationKeyMetadata.FieldParameter, out var name) ? name : null;
+
+        /// <summary>
+        /// The position of <see cref="FieldParameter"/> in <see cref="Parameters"/>, or -1 when the key names none,
+        /// or names an undeclared one through <see cref="WithMetadata"/>.
+        /// </summary>
+        internal int FieldParameterIndex
+        {
+            get
+            {
+                var name = FieldParameter;
+                for (var i = 0; name != null && i < Parameters.Count; i++)
+                {
+                    if (Parameters[i].Name == name)
+                        return i;
+                }
+
+                return -1;
+            }
+        }
+
+        /// <summary>
+        /// Throws unless this key declares a parameter <paramref name="name"/>: the check every builder that
+        /// refers to a parameter by name shares. <paramref name="action"/> completes "Declare the parameter before …".
+        /// </summary>
+        private void EnsureDeclaresParameter(string name, string action)
+        {
+            if (string.IsNullOrWhiteSpace(name))
+                throw new ArgumentException($"'{nameof(name)}' cannot be null or whitespace.", nameof(name));
+            if (Parameters.All(p => p.Name != name))
+                throw new ArgumentException(
+                    $"Key '{Key}' declares no parameter named '{name}'. Declare the parameter before {action}.",
+                    nameof(name));
+        }
+
+        /// <summary>
+        /// Returns a copy of this key whose every parameter is sensitive (see <see cref="WithSensitiveParameter"/>),
+        /// including parameters declared after this call and any surplus value of a lenient message.
+        /// </summary>
+        public ValidationKeyDefinition WithSensitiveParameters()
+        {
+            var parameters = Parameters.Select(p => p.AsSensitive());
+            return new ValidationKeyDefinition(Key, TranslationKey, parameters, FieldName, Metadata, allParametersSensitive: true);
+        }
+
+        /// <summary>
+        /// True when the value at <paramref name="index"/> must be redacted: a declared parameter marked
+        /// sensitive, or any position on a key marked with <see cref="WithSensitiveParameters"/>.
+        /// </summary>
+        internal bool IsSensitiveAt(int index) =>
+            index < Parameters.Count ? Parameters[index].IsSensitive : _allParametersSensitive;
+
+        /// <summary>True when any value of a message for this key is redacted.</summary>
+        internal bool HasSensitiveParameters =>
+            _allParametersSensitive || Parameters.Any(p => p.IsSensitive);
 
         /// <summary>
         /// Returns a copy of this key with <paramref name="value"/> stored under <paramref name="name"/> in
@@ -60,7 +161,21 @@ namespace JV.ResultUtilities.ValidationMessage
             if (value == null) throw new ArgumentNullException(nameof(value));
 
             var metadata = new Dictionary<string, object>(Metadata) { [name] = value };
-            return new ValidationKeyDefinition(Key, TranslationKey, Parameters, FieldName, metadata);
+            return new ValidationKeyDefinition(Key, TranslationKey, Parameters, FieldName, metadata, _allParametersSensitive);
+        }
+
+        /// <summary>
+        /// Returns a copy of this key with <paramref name="parameter"/> appended to <see cref="Parameters"/>,
+        /// keeping <see cref="FieldName"/>, <see cref="Metadata"/> and the sensitive marks. Every
+        /// <c>With…Parameter</c> builder goes through here, so the builders can be called before or after
+        /// <see cref="WithFieldName"/>, <see cref="WithMetadata"/> and <see cref="WithSensitiveParameters"/> with
+        /// the same result.
+        /// </summary>
+        internal ValidationKeyDefinition WithParameter(ValidationParameter parameter)
+        {
+            var appended = _allParametersSensitive ? parameter.AsSensitive() : parameter;
+            return new ValidationKeyDefinition(Key, TranslationKey, Parameters.Append(appended), FieldName, Metadata,
+                _allParametersSensitive);
         }
 
         /// <summary>
@@ -121,25 +236,78 @@ namespace JV.ResultUtilities.ValidationMessage
         /// </summary>
         internal bool ValidateSnapshot(ParameterSnapshot snapshot)
         {
+            return ClassifySnapshot(snapshot) switch
+            {
+                ParameterShape.Defaults => Parameters.All(p => p.DefaultValue != null && p.ValidateValue(p.DefaultValue)),
+                ParameterShape.Positional => ValidatePositional(PositionalValues(snapshot)),
+                ParameterShape.SingleString => ValidateSingleString(snapshot.Value!),
+                ParameterShape.Dictionary => ValidateNamed((IDictionary<string, object>)snapshot.Value!),
+                // ClassifySnapshot only picks this shape after the target parameter accepted the whole value.
+                ParameterShape.SingleValue => true,
+                ParameterShape.Properties => snapshot.ReadProperties() is { } properties && ValidateNamed(properties),
+                var shape => throw new UnreachableException($"Unhandled parameter shape {shape}.")
+            };
+        }
+
+        /// <summary>
+        /// How a supplied parameters value fills the declared <see cref="Parameters"/>.
+        /// </summary>
+        private enum ParameterShape
+        {
+            /// <summary>No value: every slot takes its default.</summary>
+            Defaults,
+
+            /// <summary>An <see cref="T:object[]"/>, or another enumerable with one item per declared parameter.</summary>
+            Positional,
+
+            /// <summary>A <see cref="string"/>: enumerable, but always one value.</summary>
+            SingleString,
+
+            /// <summary>An <c>IDictionary&lt;string, object&gt;</c> keyed by parameter name.</summary>
+            Dictionary,
+
+            /// <summary>A value the single target parameter accepts as a whole.</summary>
+            SingleValue,
+
+            /// <summary>Anything else: its public properties name the values.</summary>
+            Properties
+        }
+
+        /// <summary>
+        /// Decides how <paramref name="snapshot"/> fills the declared parameters. <see cref="ValidateSnapshot"/> and
+        /// <see cref="ResolveValidatedSnapshot"/> both branch on this one decision, so a value validation accepts is
+        /// resolved from the same source validation checked.
+        /// </summary>
+        private ParameterShape ClassifySnapshot(ParameterSnapshot snapshot)
+        {
             var parameters = snapshot.Value;
             if (parameters == null)
-                return Parameters.All(p => p.DefaultValue != null && p.ValidateValue(p.DefaultValue));
+                return ParameterShape.Defaults;
 
-            if (parameters is object[] positionalParams)
-                return ValidatePositional(positionalParams);
+            if (parameters is object[])
+                return ParameterShape.Positional;
 
             if (parameters is string) // Strings are enumerable but we want to treat them as single values
-                return ValidateSingleString(parameters);
+                return ParameterShape.SingleString;
 
-            if (parameters is IDictionary<string, object> dictionaryParams)
-                return ValidateNamed(dictionaryParams);
+            if (parameters is IDictionary<string, object>)
+                return ParameterShape.Dictionary;
 
-            // If it's an IEnumerable (and not string/object[] which are handled above), it might be positional
+            // Any other enumerable is positional when it has one item per parameter
             if (snapshot.Items is { } items && items.Count == Parameters.Count)
-                return ValidatePositional(items);
+                return ParameterShape.Positional;
 
-            return ValidateSingleValueOrProperties(snapshot);
+            // Single-value check before properties: primitives like decimal, Guid and DateTime have properties
+            // that would falsely match, and an enumerable the target parameter accepts is one value too
+            if (HasSingleTargetParameter() && SingleTargetParameter().ValidateValue(parameters))
+                return ParameterShape.SingleValue;
+
+            return ParameterShape.Properties;
         }
+
+        /// <summary>The positional values of a <see cref="ParameterShape.Positional"/> snapshot.</summary>
+        private static IReadOnlyList<object> PositionalValues(ParameterSnapshot snapshot) =>
+            snapshot.Value as object[] ?? (IReadOnlyList<object>)snapshot.Items!;
 
         private bool ValidatePositional(IReadOnlyList<object> values)
         {
@@ -161,7 +329,8 @@ namespace JV.ResultUtilities.ValidationMessage
             if (Parameters.Count(p => p.DefaultValue is null) != 1)
                 return false;
 
-            return Parameters[0].ValidateValue(value);
+            // Check the slot FillSingleValue puts the string in, not whichever parameter is declared first
+            return SingleTargetParameter().ValidateValue(value);
         }
 
         private bool ValidateNamed<TValue>(IDictionary<string, TValue> values)
@@ -181,26 +350,6 @@ namespace JV.ResultUtilities.ValidationMessage
                 return parameter.DefaultValue != null;
 
             return parameter.ValidateValue(value);
-        }
-
-        private bool ValidateSingleValueOrProperties(ParameterSnapshot snapshot)
-        {
-            var parameters = snapshot.Value!;
-            // Single-value check — must come before anonymous object check because primitive types
-            // like decimal, Guid, DateTime etc. have reflection properties that would falsely match
-            // the anonymous object branch
-            if (HasSingleTargetParameter() && SingleTargetParameter().ValidateValue(parameters))
-                return true;
-
-            // Support anonymous objects
-            if (snapshot.ReadProperties() is { } properties)
-                return ValidateNamed(properties);
-
-            // Final fallback: if there's only one parameter, maybe the 'parameters' object IS the value
-            if (HasSingleTargetParameter())
-                return SingleTargetParameter().ValidateValue(parameters);
-
-            return false;
         }
 
         /// <summary>
@@ -279,38 +428,28 @@ namespace JV.ResultUtilities.ValidationMessage
 
         private void FillResolvedValues(ParameterSnapshot snapshot, object?[] result)
         {
-            var parameters = snapshot.Value;
-            if (parameters == null)
+            var shape = ClassifySnapshot(snapshot);
+            switch (shape)
             {
-                FillDefaults(result);
-                return;
+                case ParameterShape.Defaults:
+                    FillDefaults(result);
+                    return;
+                case ParameterShape.Positional:
+                    FillPositional(PositionalValues(snapshot), result);
+                    return;
+                case ParameterShape.SingleString:
+                case ParameterShape.SingleValue:
+                    FillSingleValue(snapshot.Value!, result);
+                    return;
+                case ParameterShape.Dictionary:
+                    FillNamed((IDictionary<string, object>)snapshot.Value!, result);
+                    return;
+                case ParameterShape.Properties:
+                    ResolveFromReflection(snapshot, result);
+                    return;
+                default:
+                    throw new UnreachableException($"Unhandled parameter shape {shape}.");
             }
-
-            if (parameters is object[] positionalParams)
-            {
-                FillPositional(positionalParams, result);
-                return;
-            }
-
-            if (parameters is string)
-            {
-                FillSingleValue(parameters, result);
-                return;
-            }
-
-            if (parameters is IDictionary<string, object> dictionaryParams)
-            {
-                FillNamed(dictionaryParams, result);
-                return;
-            }
-
-            if (snapshot.Items is { } items)
-            {
-                FillFromEnumerable(snapshot, items, result);
-                return;
-            }
-
-            FillFromSingleValueOrProperties(snapshot, result);
         }
 
         private void FillDefaults(object?[] result)
@@ -337,39 +476,6 @@ namespace JV.ResultUtilities.ValidationMessage
                 values.TryGetValue(parameter.Name, out var value);
                 result[i] = (object?)value ?? parameter.DefaultValue;
             }
-        }
-
-        private void FillFromEnumerable(ParameterSnapshot snapshot, List<object> items, object?[] result)
-        {
-            if (items.Count == Parameters.Count)
-            {
-                FillPositional(items, result);
-                return;
-            }
-
-            if (HasSingleTargetParameter())
-            {
-                FillSingleValue(snapshot.Value!, result);
-                return;
-            }
-
-            // IEnumerable count didn't match and not a single-value scenario.
-            // Fall through to anonymous object handling (the object may have named properties).
-            ResolveFromReflection(snapshot, result);
-        }
-
-        private void FillFromSingleValueOrProperties(ParameterSnapshot snapshot, object?[] result)
-        {
-            var parameters = snapshot.Value!;
-            // Single-value check first — primitives like decimal/Guid have reflection properties
-            // that would falsely match the anonymous object branch
-            if (HasSingleTargetParameter() && SingleTargetParameter().ValidateValue(parameters))
-            {
-                FillSingleValue(parameters, result);
-                return;
-            }
-
-            ResolveFromReflection(snapshot, result);
         }
 
         private void EnsureAllResolved(object? parameters, object?[] result)

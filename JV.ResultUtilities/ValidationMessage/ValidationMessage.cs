@@ -27,6 +27,59 @@ namespace JV.ResultUtilities.ValidationMessage
         public IReadOnlyDictionary<string, object?> NamedParameters { get; }
 
         /// <summary>
+        /// <see cref="Parameters"/> with every sensitive value (see <see cref="ValidationParameter.IsSensitive"/>)
+        /// replaced by <see cref="ValidationParameter.RedactedValue"/>. This is what <see cref="MapToErrorMessage"/>,
+        /// and through it the exception message and <c>ToStringWithParameters()</c>, render. Holds the same values
+        /// as <see cref="Parameters"/> when the key marks nothing sensitive. Use it, not <see cref="Parameters"/>,
+        /// when writing parameters to a log or to a client that should not see secrets.
+        /// </summary>
+        public IReadOnlyList<string> RedactedParameters { get; }
+
+        /// <summary>
+        /// <see cref="NamedParameters"/> with every sensitive value replaced by
+        /// <see cref="ValidationParameter.RedactedValue"/>: what the ASP.NET Core problem body's
+        /// <c>validation[].parameters</c> echoes. Holds the same entries as <see cref="NamedParameters"/> when the
+        /// key marks nothing sensitive.
+        /// </summary>
+        public IReadOnlyDictionary<string, object?> RedactedNamedParameters { get; }
+
+        /// <summary>
+        /// The field this message failed on, or null when nothing names one. The first of these that is set wins:
+        /// the field <see cref="AtField"/> attached to this message; the value of the parameter the key marks with
+        /// <see cref="ValidationKeyDefinition.WithFieldParameter"/>, unless it is empty or whitespace; the key's
+        /// static <see cref="ValidationKeyDefinition.FieldName"/>. The value is kept as given, e.g. <c>tags[2]</c>
+        /// or <c>/steps/3/target</c>; <see cref="FieldPath"/> converts between the two forms. This is what the
+        /// ASP.NET Core problem body groups <c>errors</c> by and puts in <c>validation[].field</c>.
+        /// </summary>
+        public string? Field { get; private set; }
+
+        /// <summary>
+        /// <see cref="Field"/>, or <see cref="ValidationParameter.RedactedValue"/> when it is the value of a field
+        /// parameter the key marks sensitive. A field from <see cref="AtField"/> or
+        /// <see cref="ValidationKeyDefinition.FieldName"/> is never redacted: the code that names it chose to show
+        /// it. This is what the problem body renders.
+        /// </summary>
+        public string? RedactedField { get; private set; }
+
+        /// <summary>
+        /// Returns a copy of this message whose <see cref="Field"/> is <paramref name="field"/>, ahead of the key's
+        /// field parameter and <see cref="ValidationKeyDefinition.FieldName"/>. The message itself does not change;
+        /// the copy keeps its runtime type, key and parameters. Calling it on the copy replaces the field.
+        /// </summary>
+        /// <exception cref="ArgumentException"><paramref name="field"/> is null, empty or whitespace.</exception>
+        public ValidationMessage AtField(string field)
+        {
+            if (string.IsNullOrWhiteSpace(field))
+                throw new ArgumentException($"'{nameof(field)}' cannot be null or whitespace.", nameof(field));
+
+            // A shallow copy is a full copy: every member is immutable, and it keeps a subclass's type and state.
+            var copy = (ValidationMessage)MemberwiseClone();
+            copy.Field = field;
+            copy.RedactedField = field;
+            return copy;
+        }
+
+        /// <summary>
         /// Creates a message from parameters typed as <see cref="object"/>, reading an object's runtime type.
         /// A subclass that passes positional values or null binds to the <c>object?[]</c> overload instead.
         /// </summary>
@@ -68,6 +121,8 @@ namespace JV.ResultUtilities.ValidationMessage
             var parameters = snapshot.Value;
             RawParameters = parameters is object[] arr ? arr : parameters != null ? [parameters] : null;
             NamedParameters = ZipNames(keyDefinition, resolved);
+            (RedactedParameters, RedactedNamedParameters) = Redact(keyDefinition, Parameters, NamedParameters);
+            (Field, RedactedField) = ResolveField(keyDefinition, Parameters);
         }
 
         /// <summary>
@@ -98,20 +153,58 @@ namespace JV.ResultUtilities.ValidationMessage
                 Parameters = [];
 
             NamedParameters = ZipNames(keyDefinition, rawParameters ?? []);
+            (RedactedParameters, RedactedNamedParameters) = Redact(keyDefinition, Parameters, NamedParameters);
+            (Field, RedactedField) = ResolveField(keyDefinition, Parameters);
+        }
+
+        /// <summary>
+        /// The <see cref="Field"/> and <see cref="RedactedField"/> of a new message: the formatted value of the
+        /// key's field parameter when the message has a non-blank one, else the key's static field name.
+        /// </summary>
+        private static (string?, string?) ResolveField(ValidationKeyDefinition keyDefinition, string[] parameters)
+        {
+            var index = keyDefinition.FieldParameterIndex;
+            if (index < 0 || index >= parameters.Length || string.IsNullOrWhiteSpace(parameters[index]))
+                return (keyDefinition.FieldName, keyDefinition.FieldName);
+
+            var value = parameters[index];
+            return (value, keyDefinition.IsSensitiveAt(index) ? ValidationParameter.RedactedValue : value);
         }
 
         private static IReadOnlyDictionary<string, object?> ZipNames(ValidationKeyDefinition keyDefinition, object?[] values)
         {
             var named = new Dictionary<string, object?>(values.Length);
             for (var i = 0; i < values.Length; i++)
-            {
-                var name = i < keyDefinition.Parameters.Count
-                    ? keyDefinition.Parameters[i].Name
-                    : InvariantText.Of(i);
-                named[name] = values[i];
-            }
+                named[NameAt(keyDefinition, i)] = values[i];
 
             return named;
+        }
+
+        /// <summary>The declared name of position <paramref name="index"/>, or the index itself for a surplus lenient value.</summary>
+        private static string NameAt(ValidationKeyDefinition keyDefinition, int index) =>
+            index < keyDefinition.Parameters.Count ? keyDefinition.Parameters[index].Name : InvariantText.Of(index);
+
+        /// <summary>
+        /// The redacted forms of <paramref name="parameters"/> and <paramref name="named"/>. A key that marks
+        /// nothing sensitive gets the unredacted collections back, so it pays for no copy.
+        /// </summary>
+        private static (IReadOnlyList<string>, IReadOnlyDictionary<string, object?>) Redact(
+            ValidationKeyDefinition keyDefinition, string[] parameters, IReadOnlyDictionary<string, object?> named)
+        {
+            if (!keyDefinition.HasSensitiveParameters)
+                return (parameters, named);
+
+            var redacted = new string[parameters.Length];
+            var redactedNamed = new Dictionary<string, object?>(named);
+            for (var i = 0; i < parameters.Length; i++)
+            {
+                var sensitive = keyDefinition.IsSensitiveAt(i);
+                redacted[i] = sensitive ? ValidationParameter.RedactedValue : parameters[i];
+                if (sensitive)
+                    redactedNamed[NameAt(keyDefinition, i)] = ValidationParameter.RedactedValue;
+            }
+
+            return (redacted, redactedNamed);
         }
 
         /// <summary>
@@ -164,11 +257,16 @@ namespace JV.ResultUtilities.ValidationMessage
             return new ValidationMessage(keyDefinition, parameters, default(LenientMarker));
         }
 
+        /// <summary>
+        /// <c>ValidationKey: {key} Parameters: {p1, p2}</c>, or the key alone when there are no parameters: the text
+        /// of a <c>ResultException</c> and of <c>ToStringWithParameters()</c>. Sensitive values show as
+        /// <see cref="ValidationParameter.RedactedValue"/> (see <see cref="RedactedParameters"/>).
+        /// </summary>
         public string MapToErrorMessage()
         {
-            if (Parameters.Any())
+            if (RedactedParameters.Count > 0)
                 return
-                    $"ValidationKey: {TranslationKey} Parameters: {string.Join(", ", Parameters).Replace("{", "{{").Replace("}", "}}")}";
+                    $"ValidationKey: {TranslationKey} Parameters: {string.Join(", ", RedactedParameters).Replace("{", "{{").Replace("}", "}}")}";
 
             return $"ValidationKey: {TranslationKey}";
         }

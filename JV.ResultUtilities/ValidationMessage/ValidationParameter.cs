@@ -1,6 +1,7 @@
 using System;
 using System.Globalization;
 using System.Net.Mail;
+using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 
 namespace JV.ResultUtilities.ValidationMessage
@@ -26,16 +27,69 @@ namespace JV.ResultUtilities.ValidationMessage
     {
         private static readonly CultureInfo Invariant = CultureInfo.InvariantCulture;
 
+        /// <summary>
+        /// The text that stands in for a sensitive parameter's value wherever the library renders parameters
+        /// for logs and diagnostics: <see cref="ValidationMessage.MapToErrorMessage"/>, the exception message,
+        /// <c>ToStringWithParameters()</c> and <see cref="ValidationMessage.RedactedParameters"/>.
+        /// </summary>
+        public const string RedactedValue = "***";
+
         public string Name { get; }
         public ParameterType Type { get; }
         public object? DefaultValue { get; }
 
+        /// <summary>
+        /// True when the value must not appear in exception text, logs or the parameters a problem body echoes.
+        /// Those show <see cref="RedactedValue"/> instead. A translator still receives the real value through
+        /// <see cref="ValidationMessage.Parameters"/> and <see cref="ValidationMessage.NamedParameters"/>.
+        /// </summary>
+        public bool IsSensitive { get; }
+
+        /// <summary>
+        /// The type a value of this <see cref="ParameterType.Enum"/> parameter must be an instance of, set by
+        /// <see cref="ValidationParameter(string, System.Type, object?, bool)"/>. Null for every other parameter, and
+        /// for an <see cref="ParameterType.Enum"/> parameter that accepts any <see cref="System.Enum"/> value.
+        /// Not serialized: System.Text.Json cannot write a <see cref="System.Type"/>, and a serialized result keeps
+        /// the wire shape it had before this property existed.
+        /// </summary>
+        [JsonIgnore]
+        public Type? EnumType { get; }
+
         public ValidationParameter(string name, ParameterType type, object? defaultValue = null)
+            : this(name, type, defaultValue, isSensitive: false)
+        {
+        }
+
+        /// <summary>Creates a parameter, marked sensitive when <paramref name="isSensitive"/> is true (see <see cref="IsSensitive"/>).</summary>
+        public ValidationParameter(string name, ParameterType type, object? defaultValue, bool isSensitive)
+            : this(name, type, defaultValue, isSensitive, enumType: null)
+        {
+        }
+
+        /// <summary>
+        /// Creates a <see cref="ParameterType.Enum"/> parameter that accepts instances of
+        /// <paramref name="enumType"/> only: an enum, or an enum-like class such as a smart enum, whose
+        /// <see cref="object.ToString"/> names the value. The value is formatted like any other parameter: an
+        /// <see cref="IFormattable"/> with the invariant culture, anything else with its own <c>ToString()</c>.
+        /// Marked sensitive when <paramref name="isSensitive"/> is true (see <see cref="IsSensitive"/>).
+        /// </summary>
+        public ValidationParameter(string name, Type enumType, object? defaultValue = null, bool isSensitive = false)
+            : this(name, ParameterType.Enum, defaultValue, isSensitive, enumType ?? throw new ArgumentNullException(nameof(enumType)))
+        {
+        }
+
+        private ValidationParameter(string name, ParameterType type, object? defaultValue, bool isSensitive, Type? enumType)
         {
             Name = name ?? throw new ArgumentNullException(nameof(name));
             Type = type;
             DefaultValue = defaultValue;
+            IsSensitive = isSensitive;
+            EnumType = enumType;
         }
+
+        /// <summary>This parameter marked sensitive, with its <see cref="EnumType"/> kept; itself when it already is.</summary>
+        internal ValidationParameter AsSensitive() =>
+            IsSensitive ? this : new ValidationParameter(Name, Type, DefaultValue, isSensitive: true, EnumType);
 
         public bool ValidateValue(object? value = null)
         {
@@ -58,7 +112,7 @@ namespace JV.ResultUtilities.ValidationMessage
                                           DateOnly.TryParse(InvariantText.Of(value), Invariant, DateTimeStyles.None, out _),
                 ParameterType.Boolean => value is bool || bool.TryParse(InvariantText.Of(value), out _),
                 ParameterType.Guid => value is Guid || Guid.TryParse(InvariantText.Of(value), out _),
-                ParameterType.Enum => value is Enum,
+                ParameterType.Enum => IsEnumValue(value),
                 ParameterType.Uri => value is Uri || Uri.TryCreate(InvariantText.Of(value), UriKind.Absolute, out _),
                 ParameterType.TimeSpan => value is TimeSpan || TimeSpan.TryParse(InvariantText.Of(value), Invariant, out _),
                 ParameterType.Email => value is string s && IsValidEmail(s),
@@ -79,6 +133,13 @@ namespace JV.ResultUtilities.ValidationMessage
 
             return InvariantText.Of(value);
         }
+
+        /// <summary>
+        /// Any <see cref="System.Enum"/> when no <see cref="EnumType"/> is declared; otherwise an instance of it.
+        /// A value is never accepted for having a useful <c>ToString()</c> alone: an anonymous object or a record
+        /// has one too, and accepting it would swallow a property bag passed for a one-parameter key.
+        /// </summary>
+        private bool IsEnumValue(object value) => EnumType is null ? value is Enum : EnumType.IsInstanceOfType(value);
 
         private static bool IsValidEmail(string email)
         {

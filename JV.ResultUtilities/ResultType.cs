@@ -1,4 +1,4 @@
-﻿using System.Collections.Generic;
+using System.Collections.Generic;
 using System.Linq;
 
 namespace JV.ResultUtilities
@@ -16,6 +16,18 @@ namespace JV.ResultUtilities
         /// <see cref="IsSuccessful"/> check, every <c>HasError</c>) never re-run the source enumeration.
         /// </summary>
         public IReadOnlyList<ValidationMessage.ValidationMessage> ValidationMessages => _validationMessages;
+
+        /// <summary>
+        /// The translation keys of <see cref="ValidationMessages"/>, in order; empty on success. The same
+        /// list as <see cref="Exceptions.ResultException.Keys"/>, so a log call can pass it to a
+        /// <c>{Keys}</c> placeholder (<c>logger.LogWarning("Sync failed: {Keys}", result.Keys)</c>) without
+        /// joining the keys by hand or throwing first.
+        /// </summary>
+        public IReadOnlyList<string> Keys => KeysOf(_validationMessages);
+
+        /// <summary>The one implementation of <see cref="Keys"/> and <see cref="Exceptions.ResultException.Keys"/>.</summary>
+        internal static IReadOnlyList<string> KeysOf(IReadOnlyList<ValidationMessage.ValidationMessage> messages)
+            => messages.Select(m => m.TranslationKey).ToArray();
 
         /// <summary>Copies <paramref name="messages"/> once and stores the snapshot.</summary>
         protected void SetValidationMessages(IEnumerable<ValidationMessage.ValidationMessage>? messages)
@@ -37,6 +49,10 @@ namespace JV.ResultUtilities
                     m.KeyDefinition != null ? m.KeyDefinition.Key : m.TranslationKey.ToString()));
         }
 
+        /// <summary>
+        /// Each message's <see cref="ValidationMessage.ValidationMessage.MapToErrorMessage"/>, joined with <c>", "</c>.
+        /// Sensitive parameter values show as <see cref="ValidationMessage.ValidationParameter.RedactedValue"/>.
+        /// </summary>
         public string ToStringWithParameters()
         {
             return string.Join(", ", ValidationMessages.Select(vm => vm.MapToErrorMessage()));

@@ -4,13 +4,14 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.AspNetCore.Http.Metadata;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 
 namespace JV.ResultUtilities.AspNetCore;
 
 /// <summary>
 /// An <see cref="IResult"/> that answers a failed <see cref="ResultType"/> with the problem body
 /// <see cref="ResultExceptionHandler"/> builds for the same failure, without throwing. The body comes from
-/// <see cref="ResultProblemDetailsFactory"/> and is written through <see cref="IProblemDetailsService"/>,
+/// <see cref="IResultProblemDetailsFactory"/> and is written through <see cref="IProblemDetailsService"/>,
 /// so <c>AddResultProblemDetails</c> must be registered. Create it with
 /// <see cref="ResultHttpResultExtensions.ToProblemResult"/>; use the type in a <c>Results&lt;…&gt;</c>
 /// union to document the response in OpenAPI.
@@ -18,8 +19,8 @@ namespace JV.ResultUtilities.AspNetCore;
 /// Three things differ from the thrown path: the rejection is logged under the
 /// <see cref="ResultProblemDetailsFactory"/> category, <see cref="ProblemDetailsContext.Exception"/> is
 /// <c>null</c> for <c>CustomizeProblemDetails</c> and problem-details writers, and when no writer accepts
-/// the request's <c>Accept</c> header the body is still written as JSON, where the exception handler
-/// declines and leaves the framework's 500 answer.
+/// the request's <c>Accept</c> header the body is still written as JSON, as <see cref="ProblemHttpResult"/>
+/// does, where the exception handler answers with the status and an empty body.
 /// </para>
 /// </summary>
 public sealed class ResultProblemHttpResult : IResult, IContentTypeHttpResult, IEndpointMetadataProvider
@@ -36,17 +37,24 @@ public sealed class ResultProblemHttpResult : IResult, IContentTypeHttpResult, I
     public string ContentType => ResultProblemResponseMetadata.ContentType;
 
     /// <summary>
-    /// Builds the body for the current request, then writes it the way <see cref="ProblemHttpResult"/>
-    /// does: status from the body, through <see cref="IProblemDetailsService"/>, JSON as the fallback.
+    /// Builds the body for the current request, sets the headers the deciding key declares, runs every
+    /// <see cref="IResultProblemDetailsEnricher"/>, then writes the body the way <see cref="ProblemHttpResult"/>
+    /// does: status from the body, through <see cref="IProblemDetailsService"/>, JSON as the fallback. Then every
+    /// <see cref="IResultFailureObserver"/> sees the written body.
     /// </summary>
-    public Task ExecuteAsync(HttpContext httpContext)
+    public async Task ExecuteAsync(HttpContext httpContext)
     {
         ArgumentNullException.ThrowIfNull(httpContext);
 
-        var factory = httpContext.RequestServices.GetRequiredService<ResultProblemDetailsFactory>();
-        var problem = factory.Create(httpContext, Failure.ValidationMessages);
+        var services = httpContext.RequestServices;
+        var problem = services.GetRequiredService<IResultProblemDetailsFactory>().Create(httpContext, Failure);
+        var options = services.GetRequiredService<IOptions<ResultProblemDetailsOptions>>().Value;
+        var answered = ResultProblemResponse.Describe(httpContext, options, Failure, exception: null, problem);
+        await ResultProblemResponse.ApplyAsync(answered, httpContext.RequestAborted);
+        ResultProblemTraceId.WriteHeader(httpContext, problem, options.TraceIdResponseHeader);
 
-        return TypedResults.Problem(problem).ExecuteAsync(httpContext);
+        await TypedResults.Problem(problem).ExecuteAsync(httpContext);
+        await ResultProblemResponse.NotifyAsync(answered, httpContext.RequestAborted);
     }
 
     /// <summary>

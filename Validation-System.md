@@ -1,4 +1,4 @@
-﻿# Validation-System
+# Validation-System
 
 ## Overview
 
@@ -193,6 +193,25 @@ Result.Error(EmailInvalidKey, "invalid-email");
 Result.Error(UsernameInvalidKey, "jsmith");
 ```
 
+#### 6. Other Enumerables
+A `List<T>`, an array of a value type or any other enumerable that is not a `string`, an `object[]` or an `IDictionary<string, object>` is read in this order:
+
+1. When it has one item per declared parameter, the items fill the parameters by position.
+2. Otherwise, when the key has one target parameter (see single value passing) and that parameter accepts the enumerable as a whole, the enumerable fills it.
+3. Otherwise, its public properties fill the parameters by name, as for an anonymous object.
+
+`ValidateParameters`, `ResolveParameterValues`, `FormatParameters` and `ValidationMessage.Create` all make this decision the same way, so a value that `ValidateParameters` accepts never makes `Create` throw. An enumerable with a property named like the parameter resolves to that property:
+
+```c#
+var TooMany = ValidationKeyDefinition.Create("cart.tooMany").WithIntParameter("Count");
+
+// Three items for one parameter, so the List's Count property fills "Count": Parameters is ["3"]
+ValidationMessage.Create(TooMany, new List<int> { 1, 2, 3 });
+
+// One item for one parameter, so the item fills "Count" by position: Parameters is ["7"]
+ValidationMessage.Create(TooMany, new List<int> { 7 });
+```
+
 ### Parameter Type Support
 
 The system supports various parameter types:
@@ -220,6 +239,48 @@ the same address: `"a@b.com"` passes, `"John <a@b.com>"` and `"a@b.com "` fail.
 String input to numeric, date and time parameters must use the invariant format, such as `"1.5"` or
 `"2026-12-08"`; a culture format such as `"25/12/2026"` makes `Create` throw. See
 [Culture](Features-Guide.md#culture) for how to show localized numbers in a translation.
+
+`WithEnumParameter(name)` accepts any enum value. `WithEnumParameter<TEnum>(name)` accepts instances of
+`TEnum` only, which can also be an enum-like class such as a smart enum; its `ToString()` becomes the text. See
+[Enum-like Parameters](Features-Guide.md#enum-like-parameters).
+
+### Sensitive Parameters
+
+Mark a parameter sensitive after the builder that declares it, or every parameter at once. The builders
+themselves take no extra argument:
+
+```c#
+var feedUnreachable = ValidationKeyDefinition.Create("Feed.Unreachable")
+    .WithUriParameter("url")
+    .WithSensitiveParameter("url");    // throws ArgumentException for an undeclared name
+
+var tokenRejected = ValidationKeyDefinition.Create("Auth.TokenRejected")
+    .WithStringParameter("token")
+    .WithSensitiveParameters();        // every parameter, including ones declared later
+```
+
+`MapToErrorMessage()`, `ResultException.Message` and `ToStringWithParameters()` then show `***`
+(`ValidationParameter.RedactedValue`) for the value. `Parameters` and `NamedParameters` keep it for
+translation. See [Sensitive Parameters](Features-Guide.md#sensitive-parameters).
+
+### Runtime Fields
+
+`WithFieldName` fixes the field per key. When the field is known only when the message is created, mark the
+parameter that holds it, or attach the field to the message or result:
+
+```c#
+var tagInvalid = ValidationKeyDefinition.Create("Tag.Invalid")
+    .WithStringParameter("path")
+    .WithFieldParameter("path");       // throws ArgumentException for an undeclared name
+
+var fromParameter = ValidationMessage.Create(tagInvalid, "tags[2]");                  // Field: "tags[2]"
+var fromMessage = ValidationMessage.Create(EmailInvalidKey, "a@").AtField("contacts[0].email");
+var fromResult = Result.Error(EmailInvalidKey, "a@").AtField("contacts[1].email");   // every message
+```
+
+`message.Field` takes the `AtField` field first, then the field parameter's value, then `FieldName`, and is
+`null` when none is set. `FieldPath.ToJsonPointer` and `FieldPath.ToName` convert between `tags[2]` and
+`/tags/2`. See [Field Names](Features-Guide.md#field-names).
 
 ## Validation Message Types
 

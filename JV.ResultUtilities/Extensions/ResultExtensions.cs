@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -41,6 +42,97 @@ namespace JV.ResultUtilities.Extensions
                 if (result.IsFailure)
                     throw new ResultException(result.ValidationMessages);
             }
+        }
+
+        // Its own block so the receiver reads as what these members require: a failed result.
+        extension(ResultType failure)
+        {
+            /// <summary>
+            /// The <see cref="ResultException"/> carrying this failure's messages, for
+            /// <c>throw failure.ToException();</c>: a <c>throw</c> statement ends the method, so the compiler
+            /// needs no dead <c>return</c> after it. Defined on <see cref="ResultType"/> so one overload serves
+            /// both <see cref="Result"/> and <see cref="Result{TValue}"/>.
+            /// Throws <see cref="InvalidOperationException"/> when <paramref name="failure"/> is successful.
+            /// </summary>
+            public ResultException ToException()
+            {
+                if (failure == null) throw new ArgumentNullException(nameof(failure));
+                if (failure.IsSuccessful)
+                    throw new InvalidOperationException(
+                        "Only a failed result can be thrown; a successful result has no messages to throw. Check IsFailure first, or use ThrowIfFailure.");
+
+                return new ResultException(failure.ValidationMessages);
+            }
+
+            /// <summary>
+            /// Throws the <see cref="ResultException"/> from <see cref="ToException"/>; never returns. Marked
+            /// <see cref="DoesNotReturnAttribute"/>, so nullable analysis treats the code after it as
+            /// unreachable (<c>if (name is null) failure.Throw(); return name.Length;</c> does not warn).
+            /// The C# compiler's reachability and definite-assignment rules ignore the attribute, so end a
+            /// non-void method with <c>throw failure.ToException();</c> instead.
+            /// A successful <paramref name="failure"/> throws <see cref="InvalidOperationException"/>, as
+            /// <see cref="ToException"/> does: the method never returns, whatever it is given. Use
+            /// <c>ThrowIfFailure</c> to throw only on failure.
+            /// </summary>
+            [DoesNotReturn]
+            public void Throw() => throw failure.ToException();
+        }
+
+        // Classic for the same reason as Ensure (dotnet/roslyn#79896): from an extension block, TExtensions would
+        // read as 'notnull' in metadata. Defined on ResultType, so it serves Result and Result<T> alike.
+        /// <summary>
+        /// Throws a <see cref="ResultException"/> whose <see cref="ResultException.Extensions"/> are the public
+        /// properties of <paramref name="extensions"/> when the result failed:
+        /// <c>check.ThrowIfFailure(new { readiness });</c> puts <c>readiness</c> in the problem body. A
+        /// dictionary of <see cref="string"/> to <see cref="object"/> is copied entry by entry instead.
+        /// The properties are read from <typeparamref name="TExtensions"/>, which the trimmer keeps, so the
+        /// call is safe in a trimmed or Native AOT app; pass the anonymous object where its static type is
+        /// known. Nothing is read on success.
+        /// </summary>
+        /// <exception cref="ArgumentException">
+        /// <paramref name="extensions"/> is another collection or a string, or a name is one of
+        /// <see cref="ResultException.ReservedExtensionNames"/>.
+        /// </exception>
+        public static void ThrowIfFailure<[DynamicallyAccessedMembers(TrimAnnotations.ParameterProperties)] TExtensions>(
+            this ResultType result, TExtensions extensions)
+        {
+            if (result == null) throw new ArgumentNullException(nameof(result));
+            if (result.IsFailure)
+                throw new ResultException(result.ValidationMessages, ExtensionsOf(extensions));
+        }
+
+        // Its own block: the dictionary overload serves Result and Result<T> alike, and only throws on failure.
+        extension(ResultType result)
+        {
+            /// <summary>
+            /// Throws a <see cref="ResultException"/> carrying <paramref name="extensions"/> when the result failed.
+            /// </summary>
+            /// <exception cref="ArgumentException">A name is one of <see cref="ResultException.ReservedExtensionNames"/>.</exception>
+            public void ThrowIfFailure(IReadOnlyDictionary<string, object?> extensions)
+            {
+                if (result == null) throw new ArgumentNullException(nameof(result));
+                if (extensions == null) throw new ArgumentNullException(nameof(extensions));
+                if (result.IsFailure)
+                    throw new ResultException(result.ValidationMessages, extensions);
+            }
+        }
+
+        /// <summary>
+        /// The extensions <paramref name="extensions"/> names: a string-keyed dictionary entry by entry, otherwise
+        /// the public properties of <typeparamref name="TExtensions"/>, read as message parameters are.
+        /// </summary>
+        private static IReadOnlyDictionary<string, object?> ExtensionsOf<[DynamicallyAccessedMembers(TrimAnnotations.ParameterProperties)] TExtensions>(
+            TExtensions extensions)
+        {
+            if (extensions == null) throw new ArgumentNullException(nameof(extensions));
+            if (extensions is IEnumerable<KeyValuePair<string, object?>> entries)
+                return entries.ToDictionary(e => e.Key, e => e.Value, StringComparer.Ordinal);
+            if (extensions is System.Collections.IEnumerable)
+                throw new ArgumentException(
+                    "Pass the extensions as an anonymous object (new { readiness }) or an IReadOnlyDictionary<string, object?>, not a collection or a string.",
+                    nameof(extensions));
+
+            return ParameterSnapshot.Of(extensions).ReadProperties() ?? new Dictionary<string, object?>();
         }
 
         extension(ResultType result)
@@ -87,7 +179,8 @@ namespace JV.ResultUtilities.Extensions
             }
         }
 
-        private static string KeyOf(ValidationMessage.ValidationMessage message)
+        /// <summary>The key a message matches on: its definition's key, else its translation key.</summary>
+        internal static string KeyOf(ValidationMessage.ValidationMessage message)
             => message.KeyDefinition?.Key ?? message.TranslationKey;
 
         extension(IEnumerable<Result> results)

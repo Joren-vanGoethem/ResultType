@@ -46,6 +46,8 @@ public class ExtensionStaticFormTests
         Assert.True(ResultExtensions.MergeResults(new[] { Result.Ok(), Result.Error(NotFound) }).IsFailure);
         Assert.True(ResultExtensions.OnSuccess(Result.Ok(), () => Result.Error(NotFound)).IsFailure);
         Assert.Throws<ResultException>(() => ResultExtensions.ThrowIfFailure(Result.Error<int>(NotFound)));
+        Assert.Equal(["Item.NotFound"], ResultExtensions.ToException(failure: Result.Error(NotFound)).Keys);
+        Assert.Throws<ResultException>(() => ResultExtensions.Throw(failure: Result.Error<int>(NotFound)));
 
         var seen = 0;
         ResultExtensions.Do(ok, v => seen = v);
