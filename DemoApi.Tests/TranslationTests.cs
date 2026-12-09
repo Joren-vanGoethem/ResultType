@@ -1,176 +1,37 @@
-using System.Reflection;
-using System.Text.RegularExpressions;
-using System.Xml.Linq;
 using DemoApi.Domain;
+using JV.ResultUtilities.Testing;
 using JV.ResultUtilities.Validation;
-using JV.ResultUtilities.ValidationMessage;
+using Tenant.Api.Translations;
 
 namespace DemoApi.Tests;
 
+/// <summary>
+/// Checks the DemoApi translations with JV.ResultUtilities.Testing: every key the app can raise, its own and the
+/// built-in ones, has a resource in every supported culture whose {n} placeholders match the key's parameters,
+/// and no resource is left over.
+/// </summary>
 public class TranslationTests
 {
-  private const string
-    ResxFolderPath =
-      @"../../../../DemoApi/Translations";
+  // Relative to the test output folder (DemoApi.Tests/bin/<configuration>/<tfm>).
+  private const string ResxFolderPath = "../../../../DemoApi/Translations";
 
   [Fact]
-  public void AllResxFilesShouldHaveSameKeys()
+  public void TranslationsCoverEveryValidationKey()
   {
-    var resxFiles = Directory.GetFiles(ResxFolderPath, "*.resx");
-    var resxKeySets = new Dictionary<string, HashSet<string>>();
+    // The DemoApi assembly and its references: no list of key classes or assembly prefixes to keep up to date.
+    var catalog = ValidationKeyCatalog.FromAssemblyClosure(typeof(ValidationKeys).Assembly);
+    var resources = ResxTranslationSource.FromDirectory(ResxFolderPath, "Translations");
 
-    foreach (var file in resxFiles)
-    {
-      var keys = GetResourceKeys(file);
-      resxKeySets[Path.GetFileName(file)] = keys;
-    }
-
-    var allKeys = resxKeySets.Values.SelectMany(k => k).ToHashSet();
-
-    var missingKeysReport = new List<string>();
-
-    foreach (var (fileName, keys) in resxKeySets)
-    {
-      var missingKeys = allKeys.Except(keys).ToList();
-      if (missingKeys.Any())
-      {
-        missingKeysReport.Add(
-          $"Language {fileName.Split('.')[1].ToUpper()} is missing keys: {string.Join(", ", missingKeys)}");
-      }
-    }
-
-    Assert.True(missingKeysReport.Count == 0, string.Join("\n", missingKeysReport));
+    TranslationCoverage.Verify(catalog, resources, Culture.SupportedCultures).ThrowIfIncomplete();
   }
 
   [Fact]
-  public void AllResxFilesShouldContainAllValidationKeys()
+  public void CatalogFindsTheAppKeysAndTheBuiltInKeys()
   {
-    var resxFiles = Directory.GetFiles(ResxFolderPath, "*.resx");
-    var definedKeys = GetValidationKeysFromClass();
-    var missingKeysReport = new List<string>();
+    var catalog = ValidationKeyCatalog.FromAssemblyClosure(typeof(ValidationKeys).Assembly);
 
-    foreach (var file in resxFiles)
-    {
-      var keysInFile = GetResourceKeys(file);
-      var missingKeys = definedKeys.Except(keysInFile).ToList();
-
-      if (missingKeys.Any())
-      {
-        missingKeysReport.Add(
-          $"Language {Path.GetFileName(file).Split('.')[1].ToUpper()} is missing keys: {string.Join(", ", missingKeys)}");
-      }
-    }
-
-    Assert.True(missingKeysReport.Count == 0, string.Join("\n", missingKeysReport));
-  }
-
-  [Fact]
-  public void ShouldNotHaveExtraKeysInTranslationFiles()
-  {
-    var allValidationKeys = GetValidationKeysFromClass();
-
-    var resxFiles = Directory.GetFiles(ResxFolderPath, "*.resx");
-
-    var extraKeysReport = new List<string>();
-
-    foreach (var file in resxFiles)
-    {
-      var languageCode = Path.GetFileNameWithoutExtension(file).Split('.').Last();
-      var keysInFile = GetResourceKeys(file);
-      var extraKeys = keysInFile.Except(allValidationKeys).ToList();
-
-      if (extraKeys.Any())
-      {
-        extraKeysReport.Add(
-          $"The following keys are present in the {languageCode}.resx file but not in ValidationKeys: {string.Join(", ", extraKeys)}");
-      }
-    }
-
-    Assert.True(extraKeysReport.Count == 0, string.Join("\n", extraKeysReport));
-  }
-
-  [Fact]
-  public void TranslationParameterCountShouldMatchValidationKeyDefinitions()
-  {
-    var resxFiles = Directory.GetFiles(ResxFolderPath, "*.resx");
-    var definitions = GetValidationKeyDefinitions(typeof(ValidationKeys))
-      .ToDictionary(d => d.Key, d => d.Parameters.Count);
-
-    var mismatchReport = new List<string>();
-
-    foreach (var file in resxFiles)
-    {
-      var languageCode = Path.GetFileNameWithoutExtension(file).Split('.').Last();
-      var entries = GetResourceEntries(file);
-
-      foreach (var (key, value) in entries)
-      {
-        if (!definitions.TryGetValue(key, out var expectedCount))
-          continue;
-
-        var placeholders = Regex.Matches(value, @"\{(\d+)\}");
-        var distinctIndices = placeholders.Select(m => int.Parse(m.Groups[1].Value)).Distinct().Count();
-
-        if (distinctIndices != expectedCount)
-        {
-          mismatchReport.Add(
-            $"[{languageCode}] Key '{key}': expected {expectedCount} parameter(s) but translation has {distinctIndices} placeholder(s)");
-        }
-      }
-    }
-
-    Assert.True(mismatchReport.Count == 0, string.Join("\n", mismatchReport));
-  }
-
-  private HashSet<string> GetValidationKeysFromClass()
-  {
-    return GetValidationKeyDefinitions(typeof(ValidationKeys))
-      .Concat(GetValidationKeyDefinitions(typeof(BuiltInValidationKeys)))
-      .Select(def => def.Key)
-      .ToHashSet();
-  }
-
-  private static IEnumerable<ValidationKeyDefinition> GetValidationKeyDefinitions(Type type)
-  {
-    // Get fields from the current type
-    foreach (var field in type.GetFields(BindingFlags.Public | BindingFlags.Static))
-    {
-      if (field.FieldType == typeof(ValidationKeyDefinition) && field.GetValue(null) is ValidationKeyDefinition def)
-        yield return def;
-    }
-
-    // Recurse into nested classes
-    foreach (var nested in type.GetNestedTypes(BindingFlags.Public | BindingFlags.NonPublic))
-    {
-      foreach (var def in GetValidationKeyDefinitions(nested))
-        yield return def;
-    }
-  }
-
-  private Dictionary<string, string> GetResourceEntries(string resxFilePath)
-  {
-    var xdoc = XDocument.Load(resxFilePath);
-    return xdoc.Descendants("data")
-      .Where(d => d.Attribute("name") != null)
-      .ToDictionary(
-        d => d.Attribute("name")!.Value,
-        d => d.Element("value")?.Value ?? "");
-  }
-
-  private HashSet<string> GetResourceKeys(string resxFilePath)
-  {
-    var keys = new HashSet<string>();
-    var xdoc = XDocument.Load(resxFilePath);
-
-    foreach (var dataElement in xdoc.Descendants("data"))
-    {
-      var nameAttribute = dataElement.Attribute("name");
-      if (nameAttribute != null && !string.IsNullOrWhiteSpace(nameAttribute.Value))
-      {
-        keys.Add(nameAttribute.Value);
-      }
-    }
-
-    return keys;
+    Assert.Contains(ValidationKeys.User.NotFound, catalog.Keys);
+    Assert.Contains(BuiltInValidationKeys.MaxLength, catalog.Keys);
+    Assert.Empty(catalog.Failures);
   }
 }

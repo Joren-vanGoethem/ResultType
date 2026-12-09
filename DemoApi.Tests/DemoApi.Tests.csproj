@@ -23,6 +23,7 @@
 
     <ItemGroup>
         <ProjectReference Include="..\DemoApi\DemoApi.csproj"/>
+        <ProjectReference Include="..\JV.ResultUtilities.Testing\JV.ResultUtilities.Testing.csproj"/>
     </ItemGroup>
 
     <ItemGroup>
