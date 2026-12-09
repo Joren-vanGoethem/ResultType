@@ -117,6 +117,28 @@ JsonSerializer.Serialize(Result.Error<int>(key));
 - Results serialize one way only. `JsonSerializer.Deserialize<Result<T>>` throws `NotSupportedException`: the
   result types have no public constructor. Deserialize into your own DTO with the same members.
 
+Each validation message writes `TranslationKey`, `Parameters`, `KeyDefinition`, `RawParameters`, `NamedParameters`
+and `Field`. A parameter the key marks with `WithSensitiveParameter` or `WithSensitiveParameters()` is written as
+`"***"` wherever its value would appear, so a cache, a message bus or a structured logger that serializes a result
+never stores it:
+
+```c#
+var key = ValidationKeyDefinition.Create("Feed.Unreachable")
+    .WithStringParameter("url")
+    .WithIntParameter("attempts")
+    .WithSensitiveParameter("url");
+
+JsonSerializer.Serialize(Result.Error(key, new object?[] { "https://admin:s3cr3t@x", 3 }));
+// ..."Parameters":["***","3"],"KeyDefinition":{...},"RawParameters":["***",3],"NamedParameters":{"url":"***","attempts":3},"Field":null}...
+```
+
+- The message's properties keep the real values in code, so a translator still receives them.
+- `Field` is `"***"` when it comes from a sensitive field parameter. A field from `AtField` or `FieldName` is written as given.
+- For a key that marks a parameter sensitive, `RawParameters` holds the resolved values by position, even when you
+  passed an object or a dictionary. A key that marks nothing writes `RawParameters` as you passed them.
+- `RedactedParameters`, `RedactedNamedParameters` and `RedactedField` are not serialized: their values are what
+  `Parameters`, `NamedParameters` and `Field` write.
+
 ## Validation Messages
 
 ### ValidationKeyDefinition
