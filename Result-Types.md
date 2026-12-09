@@ -42,6 +42,7 @@ A basic result type that indicates success or failure without carrying a value.
 - `IsSuccessful`: Boolean indicating if the operation succeeded
 - `IsFailure`: Boolean indicating if the operation failed
 - `ValidationMessages`: Collection of validation messages (empty for successful results)
+- `Keys`: The translation keys of `ValidationMessages`, in order, as an `IReadOnlyList<string>` (empty for successful results)
 
 **Usage:**
 
@@ -66,6 +67,7 @@ A generic result type that carries a value when successful.
 - `IsSuccessful`: Boolean indicating if the operation succeeded
 - `IsFailure`: Boolean indicating if the operation failed
 - `ValidationMessages`: Collection of validation messages
+- `Keys`: The translation keys of `ValidationMessages`, in order, as an `IReadOnlyList<string>` (empty for successful results)
 - `Value`: The actual value (throws `InvalidOperationException` if the result is a failure — use `Match`, `Map`, `Bind`, or check `IsSuccessful` first)
 
 **Usage:**
@@ -199,6 +201,14 @@ var result = Result.Error<User>(key, "user-123");
 // Multiple parameters
 var result = Result.Error<User>(key, new object[] { "user-123" });
 ```
+
+### Throwing a Failure
+
+- `ThrowIfFailure()`: throws `ResultException` when the result failed; does nothing on success
+- `ToException()`: the `ResultException` for a failed result, for `throw failure.ToException();` as the last statement of a method. Throws `InvalidOperationException` on successful results.
+- `Throw()`: throws that `ResultException`; marked `[DoesNotReturn]`, so nullable analysis treats the code after it as unreachable. Throws `InvalidOperationException` on successful results.
+
+See [Exception Bridging](Features-Guide.md#exception-bridging) for when to use which.
 
 ## Practical Usage Examples
 

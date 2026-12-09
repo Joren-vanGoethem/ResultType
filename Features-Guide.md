@@ -35,6 +35,8 @@ A practical guide to every feature in JV.ResultUtilities, with real-world exampl
   - [Async Rules](#async-rules)
   - [Short-Circuit Mode](#short-circuit-mode)
 - [Exception Bridging](#exception-bridging)
+  - [Logging a Failure's Keys](#logging-a-failures-keys)
+  - [Ending a Method with a Failure](#ending-a-method-with-a-failure)
 - [Async Pipelines](#async-pipelines)
   - [Passing a cancellation token](#passing-a-cancellation-token)
   - [Performance](#performance)
@@ -853,6 +855,45 @@ var exception = new ResultException(validationKey);     // from a key definition
 There is one exception type, `ResultException`, for both `Result` and `Result<T>`; `ThrowIfFailure<T>()` throws it with the failed result's messages and drops the (absent) value.
 
 **Use exception bridging when:** you need to interop with code that expects exceptions (middleware, third-party libraries, top-level error handlers). Prefer staying in the Result world for your own code.
+
+### Logging a Failure's Keys
+
+Every `Result` and `Result<T>` has `Keys`: the translation keys of its messages, in order, as an `IReadOnlyList<string>`. It is the same list as `ResultException.Keys`, and it is empty on success. Pass it to a `{Keys}` placeholder and a structured logger records a list, not a joined string:
+
+```c#
+Result result = await syncService.RunAsync(ct);
+if (result.IsFailure)
+    logger.LogWarning("Sync failed: {Keys}", result.Keys);   // Keys = ["Sync.Timeout", "Sync.Conflict"]
+```
+
+You do not have to throw first, or write `string.Join("; ", result.ValidationMessages.Select(m => m.TranslationKey))`.
+
+### Ending a Method with a Failure
+
+`ThrowIfFailure()` throws only on failure, so the compiler cannot know the method ends there. A non-void method that calls it last fails with `CS0161: not all code paths return a value`. Write `throw failure.ToException();` instead. `ToException()` returns the `ResultException` that `ThrowIfFailure()` would throw, and the `throw` statement ends the method:
+
+```c#
+public User Load(Guid id)
+{
+    Result<User> user = repository.Find(id);
+    if (user.IsSuccessful) return user.Value;
+    throw user.ToException();      // no dead `return null;` or UnreachableException after it
+}
+```
+
+`Throw()` throws that same exception and is marked `[DoesNotReturn]`. Nullable analysis therefore treats the code after it as unreachable:
+
+```c#
+public int NameLength(string? name, Result failure)
+{
+    if (name is null) failure.Throw();
+    return name.Length;            // no CS8602: the compiler knows name is not null here
+}
+```
+
+The C# compiler's reachability and definite-assignment rules ignore `[DoesNotReturn]`. A non-void method that ends with `failure.Throw();` still fails with CS0161, so end it with `throw failure.ToException();`.
+
+Both members take any `ResultType` and require a failed result. A successful result throws `InvalidOperationException`, because it has no messages to throw. `Throw()` throws it too, because a `[DoesNotReturn]` method never returns. To throw only on failure, call `ThrowIfFailure()`.
 
 ---
 
