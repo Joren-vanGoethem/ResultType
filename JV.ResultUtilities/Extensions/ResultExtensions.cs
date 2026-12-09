@@ -241,32 +241,29 @@ namespace JV.ResultUtilities.Extensions
             }
 
             public Task<Result<T>> DoAsync(Func<T, Task> action)
-                => result.DoAsync((value, _) => action(value), CancellationToken.None);
+                => DoCoreAsync(ResultSource.Ready(result), static (value, act, _) => act(value), action,
+                    CancellationToken.None);
 
             /// <summary>
             /// Runs <paramref name="action"/> with <paramref name="cancellationToken"/> when the result succeeded.
             /// Throws <see cref="OperationCanceledException"/> instead of running it once the token is cancelled.
             /// </summary>
-            public async Task<Result<T>> DoAsync(Func<T, CancellationToken, Task> action,
+            public Task<Result<T>> DoAsync(Func<T, CancellationToken, Task> action,
                 CancellationToken cancellationToken)
-            {
-                if (result.IsFailure)
-                    return result;
-
-                cancellationToken.ThrowIfCancellationRequested();
-                await action(result.Value, cancellationToken);
-                return result;
-            }
+                => DoCoreAsync(ResultSource.Ready(result), static (value, act, ct) => act(value, ct), action,
+                    cancellationToken);
         }
 
         extension<T>(Task<Result<T>> resultTask)
         {
             public Task<Result<T>> DoAsync(Func<T, Task> action)
-                => resultTask.DoAsync((value, _) => action(value), CancellationToken.None);
+                => DoCoreAsync(ResultSource.Pending(resultTask), static (value, act, _) => act(value), action,
+                    CancellationToken.None);
 
-            public async Task<Result<T>> DoAsync(Func<T, CancellationToken, Task> action,
+            public Task<Result<T>> DoAsync(Func<T, CancellationToken, Task> action,
                 CancellationToken cancellationToken)
-                => await (await resultTask).DoAsync(action, cancellationToken);
+                => DoCoreAsync(ResultSource.Pending(resultTask), static (value, act, ct) => act(value, ct), action,
+                    cancellationToken);
 
             public async Task<Result<T>> Do(Action<T> action)
             {
@@ -275,6 +272,26 @@ namespace JV.ResultUtilities.Extensions
                     action(result.Value);
                 return result;
             }
+        }
+
+        /// <summary>
+        /// The one implementation of every DoAsync overload: <paramref name="invoke"/> calls the caller's
+        /// <paramref name="action"/> with or without the token, so no overload allocates a closure or runs a
+        /// second state machine.
+        /// </summary>
+        private static async Task<Result<T>> DoCoreAsync<T, TAction>(
+            ResultSource<Result<T>> source,
+            Func<T, TAction, CancellationToken, Task> invoke,
+            TAction action,
+            CancellationToken cancellationToken)
+        {
+            var result = source.IsPending ? await source.Pending : source.Ready;
+            if (result.IsFailure)
+                return result;
+
+            cancellationToken.ThrowIfCancellationRequested();
+            await invoke(result.Value, action, cancellationToken);
+            return result;
         }
     }
 }
