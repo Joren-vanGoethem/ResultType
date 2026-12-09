@@ -6,6 +6,7 @@ A practical guide to every feature in JV.ResultUtilities, with real-world exampl
 
 - [Result Creation](#result-creation)
 - [Accessing Values Safely](#accessing-values-safely)
+  - [Switching with AsUnion](#switching-with-asunion)
 - [Functional Combinators](#functional-combinators)
   - [Map](#map)
   - [Bind](#bind)
@@ -122,6 +123,51 @@ var dto = orderResult
 - `Match` when you need to produce a final value (e.g., an HTTP response) from either case
 - `Map`/`Bind` chains when you're transforming data through multiple steps
 - `IsSuccessful` + `.Value` only in performance-critical code where you control both sides
+
+### Switching with AsUnion
+
+`result.AsUnion()` views a `Result<T>` as a C# 15 union of `T` or `ResultFailure`. Switch over it with a `switch` expression, and the compiler checks that you handled both outcomes: you need no discard arm, and leaving one out is warning `CS8509` (an error under `TreatWarningsAsErrors`). Unlike `Match`, the arms are not delegates: they can `await`, take `when` guards and use the method's locals without a closure. `AsUnion` is in `JV.ResultUtilities.Extensions`, next to `Match`.
+
+```c#
+Result<Order> orderResult = GetOrder(orderId);
+
+IActionResult response = orderResult.AsUnion() switch
+{
+    Order order => Ok(MapToDto(order)),
+    ResultFailure f when f.HasError(OrderKeys.NotFound) => NotFound(f.Keys),
+    ResultFailure f => BadRequest(f.Keys),
+};
+```
+
+`ResultFailure` holds the result's messages: `Messages`, `Keys` (the translation keys, in order), and `HasError(key)`, which matches keys the way `result.HasError(key)` does.
+
+The view is a struct that copies nothing, and the compiler matches it through non-boxing `TryGetValue` members, so a switch over a `Result<int>` allocates 0 bytes. `Result<T>` itself is unchanged: `Value`, `Match`, `is Result<int>` patterns and its JSON shape all work as before. Serialize the result, not the view.
+
+The cases are types, not tags. Three things follow:
+
+- **A successful `null` value matches the `null` arm**, not the `T` arm. For a `Result<string?>` the compiler asks for that arm (`CS8655`):
+  ```c#
+  string text = nameResult.AsUnion() switch
+  {
+      string name => name,
+      ResultFailure f => f.Keys[0],
+      null => "(no name)",   // a successful result holding null
+  };
+  ```
+- **A generic `T` needs a `null` arm too**, because `T` may be a nullable type:
+  ```c#
+  static string Describe<T>(Result<T> result) => result.AsUnion() switch
+  {
+      T value => $"ok: {value}",
+      ResultFailure f => $"failed: {string.Join(", ", f.Keys)}",
+      null => "ok: null",
+  };
+  ```
+- **When a `ResultFailure` is also a `T`** (`Result<ResultFailure>`, `Result<object>`), the `ResultFailure` arm matches a failure and a successful value of type `ResultFailure` alike, so the view cannot tell them apart. Check `IsSuccessful` or use `Match` for those.
+
+`default(ResultUnion<T>)` matches only `null`; always get the view from `AsUnion()`. The non-generic `Result` has no view: it has no value to read on the wrong branch, so `if (result.IsFailure)` or `Match` already covers it.
+
+**Use AsUnion when:** you want an exhaustive `switch` with `when` guards, or arms that `await`. `Result<T>` itself may become the union in a later major version, so `result switch { … }` works without `AsUnion()`; that change alters existing patterns and the JSON shape, so it waits for the language feature to settle.
 
 ---
 

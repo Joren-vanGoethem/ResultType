@@ -44,7 +44,7 @@ validation messages).
   - [Integration Examples](Validation-System.md#integration-examples)
 - [Features Guide](Features-Guide.md) - All features explained with real-world examples and when-to-use guidance
   - [Result Creation](Features-Guide.md#result-creation)
-  - [Accessing Values Safely](Features-Guide.md#accessing-values-safely)
+  - [Accessing Values Safely](Features-Guide.md#accessing-values-safely) (IsSuccessful, Match, [AsUnion switch](Features-Guide.md#switching-with-asunion))
   - [Functional Combinators](Features-Guide.md#functional-combinators) (Map, Bind, Match, Ensure, Do)
   - [Merging Results](Features-Guide.md#merging-results)
   - [Collection Operations](Features-Guide.md#collection-operations) (TraverseAll, TraversePartialWithErrors)

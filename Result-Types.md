@@ -236,6 +236,21 @@ var result = Result.Error<User>(key, new object[] { "user-123" });
 
 See [Exception Bridging](Features-Guide.md#exception-bridging) for when to use which.
 
+### Union View
+
+- `AsUnion()`: views a `Result<T>` as `ResultUnion<T>`, a C# 15 union of `T` or `ResultFailure`, for an exhaustive `switch` expression. A missing arm is `CS8509`; you need no discard arm.
+- `ResultFailure`: the failure case. `Messages` is the result's message list, `Keys` its translation keys, `HasError(key)` matches like `result.HasError(key)`.
+
+```c#
+string text = userResult.AsUnion() switch
+{
+    User user => user.Name,
+    ResultFailure f => f.Keys[0],
+};
+```
+
+A successful result holding `null` matches the `null` arm, which the compiler asks for when `T` may be null (`CS8655`), and for a generic `T`. The view is a struct that does not box, so matching a `Result<int>` allocates nothing. `Result<T>` itself is unchanged; it may become the union in a later major version. See [Switching with AsUnion](Features-Guide.md#switching-with-asunion).
+
 ## Practical Usage Examples
 
 ### Service Layer Validation
