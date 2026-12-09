@@ -1,0 +1,45 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+    <PropertyGroup>
+        <TargetFramework>net11.0</TargetFramework>
+        <Nullable>enable</Nullable>
+        <ImplicitUsings>enable</ImplicitUsings>
+        <LangVersion>15</LangVersion>
+        <Title>JV.ResultUtilities.Testing</Title>
+        <Authors>Joren vanGoethem</Authors>
+        <Description>Framework-neutral test helpers for JV.ResultUtilities: discover every ValidationKeyDefinition in an assembly and its references, verify .resx translations cover every key with the right {n} placeholders, and assert on a Result with failure messages that name the keys and parameters it carried. Works with xUnit, NUnit and MSTest.</Description>
+        <RepositoryUrl>https://github.com/Joren-vanGoethem/ResultType</RepositoryUrl>
+        <RepositoryType>git</RepositoryType>
+        <PackageTags>Result Type;Testing;Validation;Translation;resx</PackageTags>
+        <Company>Joren vanGoethem</Company>
+        <Copyright>Copyright (c) Joren vanGoethem 2026</Copyright>
+        <PackageReadmeFile>README.md</PackageReadmeFile>
+        <PackageIcon>icon.png</PackageIcon>
+        <PackageLicenseExpression>MIT</PackageLicenseExpression>
+        <PackageId>JV.ResultUtilities.Testing</PackageId>
+        <Product>JV.ResultUtilities.Testing</Product>
+        <Version>11.1.0</Version>
+        <!--
+          Turns on the trim, single-file and Native AOT analyzers. The assertions and the coverage check are
+          trim-safe; ValidationKeyCatalog.FromAssemblyClosure reflects over whole assemblies and says so with
+          [RequiresUnreferencedCode], so the analyzers keep this package honest instead of silent.
+        -->
+        <IsAotCompatible>true</IsAotCompatible>
+        <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <!-- Lets the tests swap the assembly loader to simulate a reference that fails to load. -->
+        <InternalsVisibleTo Include="ResultTests" />
+    </ItemGroup>
+
+    <ItemGroup>
+        <ProjectReference Include="..\JV.ResultUtilities\JV.ResultUtilities.csproj" />
+    </ItemGroup>
+
+    <ItemGroup>
+        <None Include="README.md" Pack="true" PackagePath="\" />
+        <None Include="..\JV.ResultUtilities\icon.png" Pack="true" PackagePath="\" />
+    </ItemGroup>
+
+</Project>
