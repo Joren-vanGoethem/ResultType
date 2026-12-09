@@ -20,23 +20,23 @@ public static class AsyncResultExtensions
     extension<TValue>(Task<Result<TValue>> resultTask)
     {
         public Task<Result<TResult>> MapAsync<TResult>(Func<TValue, Task<TResult>> mapper)
-            => MapCoreAsync(ResultSource<TValue>.FromTask(resultTask), static (value, map, _) => map(value), mapper,
+            => MapCoreAsync(ResultSource.Pending(resultTask), static (value, map, _) => map(value), mapper,
                 CancellationToken.None);
 
         public Task<Result<TResult>> MapAsync<TResult>(
             Func<TValue, CancellationToken, Task<TResult>> mapper,
             CancellationToken cancellationToken)
-            => MapCoreAsync(ResultSource<TValue>.FromTask(resultTask), static (value, map, ct) => map(value, ct), mapper,
+            => MapCoreAsync(ResultSource.Pending(resultTask), static (value, map, ct) => map(value, ct), mapper,
                 cancellationToken);
 
         public Task<Result<TResult>> BindAsync<TResult>(Func<TValue, Task<Result<TResult>>> binder)
-            => BindCoreAsync(ResultSource<TValue>.FromTask(resultTask), static (value, bind, _) => bind(value), binder,
+            => BindCoreAsync(ResultSource.Pending(resultTask), static (value, bind, _) => bind(value), binder,
                 CancellationToken.None);
 
         public Task<Result<TResult>> BindAsync<TResult>(
             Func<TValue, CancellationToken, Task<Result<TResult>>> binder,
             CancellationToken cancellationToken)
-            => BindCoreAsync(ResultSource<TValue>.FromTask(resultTask), static (value, bind, ct) => bind(value, ct), binder,
+            => BindCoreAsync(ResultSource.Pending(resultTask), static (value, bind, ct) => bind(value, ct), binder,
                 cancellationToken);
 
         /// <summary>
@@ -64,8 +64,8 @@ public static class AsyncResultExtensions
         public Task<TResult> MatchAsync<TResult>(
             Func<TValue, Task<TResult>> onSuccess,
             Func<IEnumerable<ValidationMessage.ValidationMessage>, Task<TResult>> onFailure)
-            => MatchCoreAsync(ResultSource<TValue>.FromTask(resultTask),
-                static (value, handlers, _) => handlers.OnSuccess(value),
+            => MatchCoreAsync(ResultSource.Pending(resultTask),
+                static (result, handlers, _) => handlers.OnSuccess(result.Value),
                 static (messages, handlers, _) => handlers.OnFailure(messages),
                 (OnSuccess: onSuccess, OnFailure: onFailure),
                 CancellationToken.None);
@@ -74,8 +74,8 @@ public static class AsyncResultExtensions
             Func<TValue, CancellationToken, Task<TResult>> onSuccess,
             Func<IEnumerable<ValidationMessage.ValidationMessage>, CancellationToken, Task<TResult>> onFailure,
             CancellationToken cancellationToken)
-            => MatchCoreAsync(ResultSource<TValue>.FromTask(resultTask),
-                static (value, handlers, ct) => handlers.OnSuccess(value, ct),
+            => MatchCoreAsync(ResultSource.Pending(resultTask),
+                static (result, handlers, ct) => handlers.OnSuccess(result.Value, ct),
                 static (messages, handlers, ct) => handlers.OnFailure(messages, ct),
                 (OnSuccess: onSuccess, OnFailure: onFailure),
                 cancellationToken);
@@ -98,7 +98,7 @@ public static class AsyncResultExtensions
         /// Maps a Result to async operation returning Task&lt;Result&lt;TResult&gt;&gt;
         /// </summary>
         public Task<Result<TResult>> MapAsync<TResult>(Func<TValue, Task<TResult>> mapper)
-            => MapCoreAsync(ResultSource<TValue>.FromResult(result), static (value, map, _) => map(value), mapper,
+            => MapCoreAsync(ResultSource.Ready(result), static (value, map, _) => map(value), mapper,
                 CancellationToken.None);
 
         /// <summary>
@@ -107,14 +107,14 @@ public static class AsyncResultExtensions
         public Task<Result<TResult>> MapAsync<TResult>(
             Func<TValue, CancellationToken, Task<TResult>> mapper,
             CancellationToken cancellationToken)
-            => MapCoreAsync(ResultSource<TValue>.FromResult(result), static (value, map, ct) => map(value, ct), mapper,
+            => MapCoreAsync(ResultSource.Ready(result), static (value, map, ct) => map(value, ct), mapper,
                 cancellationToken);
 
         /// <summary>
         /// Binds a Result to async operation returning Task&lt;Result&lt;TResult&gt;&gt;
         /// </summary>
         public Task<Result<TResult>> BindAsync<TResult>(Func<TValue, Task<Result<TResult>>> binder)
-            => BindCoreAsync(ResultSource<TValue>.FromResult(result), static (value, bind, _) => bind(value), binder,
+            => BindCoreAsync(ResultSource.Ready(result), static (value, bind, _) => bind(value), binder,
                 CancellationToken.None);
 
         /// <summary>
@@ -123,15 +123,15 @@ public static class AsyncResultExtensions
         public Task<Result<TResult>> BindAsync<TResult>(
             Func<TValue, CancellationToken, Task<Result<TResult>>> binder,
             CancellationToken cancellationToken)
-            => BindCoreAsync(ResultSource<TValue>.FromResult(result), static (value, bind, ct) => bind(value, ct), binder,
+            => BindCoreAsync(ResultSource.Ready(result), static (value, bind, ct) => bind(value, ct), binder,
                 cancellationToken);
 
         // Match for Result<T> with async handlers
         public Task<TResult> MatchAsync<TResult>(
             Func<TValue, Task<TResult>> onSuccess,
             Func<IEnumerable<ValidationMessage.ValidationMessage>, Task<TResult>> onFailure)
-            => MatchCoreAsync(ResultSource<TValue>.FromResult(result),
-                static (value, handlers, _) => handlers.OnSuccess(value),
+            => MatchCoreAsync(ResultSource.Ready(result),
+                static (result, handlers, _) => handlers.OnSuccess(result.Value),
                 static (messages, handlers, _) => handlers.OnFailure(messages),
                 (OnSuccess: onSuccess, OnFailure: onFailure),
                 CancellationToken.None);
@@ -140,8 +140,8 @@ public static class AsyncResultExtensions
             Func<TValue, CancellationToken, Task<TResult>> onSuccess,
             Func<IEnumerable<ValidationMessage.ValidationMessage>, CancellationToken, Task<TResult>> onFailure,
             CancellationToken cancellationToken)
-            => MatchCoreAsync(ResultSource<TValue>.FromResult(result),
-                static (value, handlers, ct) => handlers.OnSuccess(value, ct),
+            => MatchCoreAsync(ResultSource.Ready(result),
+                static (result, handlers, ct) => handlers.OnSuccess(result.Value, ct),
                 static (messages, handlers, ct) => handlers.OnFailure(messages, ct),
                 (OnSuccess: onSuccess, OnFailure: onFailure),
                 cancellationToken);
@@ -155,8 +155,8 @@ public static class AsyncResultExtensions
         this Task<Result> resultTask,
         Func<Task<TResult>> onSuccess,
         Func<IEnumerable<ValidationMessage.ValidationMessage>, Task<TResult>> onFailure)
-        => MatchCoreAsync(resultTask,
-            static (handlers, _) => handlers.OnSuccess(),
+        => MatchCoreAsync(ResultSource.Pending(resultTask),
+            static (_, handlers, _) => handlers.OnSuccess(),
             static (messages, handlers, _) => handlers.OnFailure(messages),
             (OnSuccess: onSuccess, OnFailure: onFailure),
             CancellationToken.None);
@@ -166,14 +166,14 @@ public static class AsyncResultExtensions
         Func<CancellationToken, Task<TResult>> onSuccess,
         Func<IEnumerable<ValidationMessage.ValidationMessage>, CancellationToken, Task<TResult>> onFailure,
         CancellationToken cancellationToken)
-        => MatchCoreAsync(resultTask,
-            static (handlers, ct) => handlers.OnSuccess(ct),
+        => MatchCoreAsync(ResultSource.Pending(resultTask),
+            static (_, handlers, ct) => handlers.OnSuccess(ct),
             static (messages, handlers, ct) => handlers.OnFailure(messages, ct),
             (OnSuccess: onSuccess, OnFailure: onFailure),
             cancellationToken);
 
     private static async Task<Result<TResult>> MapCoreAsync<TValue, TResult, TMapper>(
-        ResultSource<TValue> source,
+        ResultSource<Result<TValue>> source,
         Func<TValue, TMapper, CancellationToken, Task<TResult>> invoke,
         TMapper mapper,
         CancellationToken cancellationToken)
@@ -188,7 +188,7 @@ public static class AsyncResultExtensions
     }
 
     private static async Task<Result<TResult>> BindCoreAsync<TValue, TResult, TBinder>(
-        ResultSource<TValue> source,
+        ResultSource<Result<TValue>> source,
         Func<TValue, TBinder, CancellationToken, Task<Result<TResult>>> invoke,
         TBinder binder,
         CancellationToken cancellationToken)
@@ -201,33 +201,24 @@ public static class AsyncResultExtensions
         return await invoke(result.Value, binder, cancellationToken);
     }
 
-    private static async Task<TResult> MatchCoreAsync<TValue, TResult, THandlers>(
-        ResultSource<TValue> source,
-        Func<TValue, THandlers, CancellationToken, Task<TResult>> onSuccess,
+    /// <summary>
+    /// The one implementation of every async-handler MatchAsync overload, for <see cref="Result{TValue}"/> and
+    /// <see cref="Result"/> receivers alike: <paramref name="onSuccess"/> receives the result, so each overload
+    /// passes the value on or not.
+    /// </summary>
+    private static async Task<TResult> MatchCoreAsync<TSource, TResult, THandlers>(
+        ResultSource<TSource> source,
+        Func<TSource, THandlers, CancellationToken, Task<TResult>> onSuccess,
         Func<IEnumerable<ValidationMessage.ValidationMessage>, THandlers, CancellationToken, Task<TResult>> onFailure,
         THandlers handlers,
         CancellationToken cancellationToken)
+        where TSource : ResultType
     {
         var result = source.IsPending ? await source.Pending : source.Ready;
         cancellationToken.ThrowIfCancellationRequested();
         if (result.IsFailure)
             return await onFailure(result.ValidationMessages, handlers, cancellationToken);
 
-        return await onSuccess(result.Value, handlers, cancellationToken);
-    }
-
-    private static async Task<TResult> MatchCoreAsync<TResult, THandlers>(
-        Task<Result> resultTask,
-        Func<THandlers, CancellationToken, Task<TResult>> onSuccess,
-        Func<IEnumerable<ValidationMessage.ValidationMessage>, THandlers, CancellationToken, Task<TResult>> onFailure,
-        THandlers handlers,
-        CancellationToken cancellationToken)
-    {
-        var result = await resultTask;
-        cancellationToken.ThrowIfCancellationRequested();
-        if (result.IsFailure)
-            return await onFailure(result.ValidationMessages, handlers, cancellationToken);
-
-        return await onSuccess(handlers, cancellationToken);
+        return await onSuccess(result, handlers, cancellationToken);
     }
 }

@@ -15,11 +15,15 @@ namespace ResultTests;
 /// The first budget holds for an optimized build of the library, as shipped. A Debug build allocates every
 /// async state machine on the heap, so the second budget is what this implementation allocates there; the
 /// shape before the fix exceeded it as well, so the tests guard the Debug build the CI runs too.
+/// Each limit allows <see cref="HeadroomPercent"/> above its budget, so a runtime that grows an object header or
+/// a task by a few bytes does not fail the build. The shape before the fix exceeds every limit, by at least
+/// 8 B (MapAsync and BindAsync in Debug: 360 B against 352 B).
 /// </remarks>
 public class AsyncAllocationTests
 {
     private const int Calls = 1_000;
     private const int Value = 1_000; // outside the range Task.FromResult caches, like real values
+    private const int HeadroomPercent = 5;
 
     private static readonly bool LibraryIsOptimized = !typeof(Result).Assembly
         .GetCustomAttributes(typeof(System.Diagnostics.DebuggableAttribute), false)
@@ -71,9 +75,11 @@ public class AsyncAllocationTests
     private static void AssertWithinBudget(Func<Task> call, long budget, long debugBudget)
     {
         var allocated = AllocatedPerCall(call);
-        var limit = LibraryIsOptimized ? budget : debugBudget;
+        var target = LibraryIsOptimized ? budget : debugBudget;
+        var limit = target + target * HeadroomPercent / 100;
 
-        Assert.True(allocated <= limit, $"Allocated {allocated} B per call; the budget is {limit} B.");
+        Assert.True(allocated <= limit,
+            $"Allocated {allocated} B per call; the budget is {target} B plus {HeadroomPercent}% headroom ({limit} B).");
     }
 
     [Fact]

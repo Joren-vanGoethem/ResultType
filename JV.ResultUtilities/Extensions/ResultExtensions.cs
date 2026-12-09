@@ -241,7 +241,7 @@ namespace JV.ResultUtilities.Extensions
             }
 
             public Task<Result<T>> DoAsync(Func<T, Task> action)
-                => DoCoreAsync(ResultSource<T>.FromResult(result), static (value, act, _) => act(value), action,
+                => DoCoreAsync(ResultSource.Ready(result), static (value, act, _) => act(value), action,
                     CancellationToken.None);
 
             /// <summary>
@@ -250,19 +250,19 @@ namespace JV.ResultUtilities.Extensions
             /// </summary>
             public Task<Result<T>> DoAsync(Func<T, CancellationToken, Task> action,
                 CancellationToken cancellationToken)
-                => DoCoreAsync(ResultSource<T>.FromResult(result), static (value, act, ct) => act(value, ct), action,
+                => DoCoreAsync(ResultSource.Ready(result), static (value, act, ct) => act(value, ct), action,
                     cancellationToken);
         }
 
         extension<T>(Task<Result<T>> resultTask)
         {
             public Task<Result<T>> DoAsync(Func<T, Task> action)
-                => DoCoreAsync(ResultSource<T>.FromTask(resultTask), static (value, act, _) => act(value), action,
+                => DoCoreAsync(ResultSource.Pending(resultTask), static (value, act, _) => act(value), action,
                     CancellationToken.None);
 
             public Task<Result<T>> DoAsync(Func<T, CancellationToken, Task> action,
                 CancellationToken cancellationToken)
-                => DoCoreAsync(ResultSource<T>.FromTask(resultTask), static (value, act, ct) => act(value, ct), action,
+                => DoCoreAsync(ResultSource.Pending(resultTask), static (value, act, ct) => act(value, ct), action,
                     cancellationToken);
 
             public async Task<Result<T>> Do(Action<T> action)
@@ -280,7 +280,7 @@ namespace JV.ResultUtilities.Extensions
         /// second state machine.
         /// </summary>
         private static async Task<Result<T>> DoCoreAsync<T, TAction>(
-            ResultSource<T> source,
+            ResultSource<Result<T>> source,
             Func<T, TAction, CancellationToken, Task> invoke,
             TAction action,
             CancellationToken cancellationToken)
