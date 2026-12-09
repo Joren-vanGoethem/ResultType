@@ -16,8 +16,9 @@ public static class ResultControllerExtensions
     /// The <see cref="ObjectResult"/> carries the body's status and goes through MVC's output formatters as
     /// <c>application/problem+json</c>. Like <see cref="ControllerBase.Problem(string, string, int?, string, string)"/>,
     /// it runs <see cref="ProblemDetailsOptions.CustomizeProblemDetails"/> when it is created, with no
-    /// <see cref="ProblemDetailsContext.Exception"/>. <see cref="ResultProblemDetailsOptions.TraceIdResponseHeader"/>
-    /// is written when the result executes.
+    /// <see cref="ProblemDetailsContext.Exception"/>. The headers the deciding key declares,
+    /// <see cref="ResultProblemDetailsOptions.TraceIdResponseHeader"/> and every <see cref="IResultProblemDetailsEnricher"/>
+    /// are applied when the result executes.
     /// </para>
     /// </summary>
     /// <param name="controller">The controller answering the request.</param>
@@ -40,26 +41,41 @@ public static class ResultControllerExtensions
         var customize = services.GetService<IOptions<ProblemDetailsOptions>>()?.Value.CustomizeProblemDetails;
         customize?.Invoke(new ProblemDetailsContext { HttpContext = httpContext, ProblemDetails = problem });
 
-        return new ResultProblemObjectResult(problem);
+        return new ResultProblemObjectResult(problem, failure);
     }
 
-    /// <summary>Writes the trace id header when it executes, so a result a filter replaces leaves no header behind.</summary>
+    /// <summary>
+    /// Writes the declared headers and the trace id header, and runs the enrichers, when it executes, so a result
+    /// a filter replaces leaves no header behind and runs no enricher.
+    /// </summary>
     private sealed class ResultProblemObjectResult : ObjectResult
     {
-        public ResultProblemObjectResult(ProblemDetails problem)
+        private readonly ResultType _failure;
+
+        public ResultProblemObjectResult(ProblemDetails problem, ResultType failure)
             : base(problem)
         {
             StatusCode = problem.Status;
+            _failure = failure;
         }
 
-        public override Task ExecuteResultAsync(ActionContext context)
+        public override async Task ExecuteResultAsync(ActionContext context)
         {
             ArgumentNullException.ThrowIfNull(context);
 
             if (Value is ProblemDetails problem)
-                ResultProblemTraceId.WriteHeader(context.HttpContext, problem);
+                await PrepareAsync(context.HttpContext, problem);
 
-            return base.ExecuteResultAsync(context);
+            await base.ExecuteResultAsync(context);
+        }
+
+        private async Task PrepareAsync(HttpContext httpContext, ProblemDetails problem)
+        {
+            var options = httpContext.RequestServices.GetRequiredService<IOptions<ResultProblemDetailsOptions>>().Value;
+            await ResultProblemResponse.ApplyAsync(
+                ResultProblemResponse.Describe(httpContext, options, _failure, exception: null, problem), httpContext.RequestAborted);
+            StatusCode = problem.Status;
+            ResultProblemTraceId.WriteHeader(httpContext, problem, options.TraceIdResponseHeader);
         }
     }
 }

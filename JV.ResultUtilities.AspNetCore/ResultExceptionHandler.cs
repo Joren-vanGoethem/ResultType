@@ -27,6 +27,11 @@ namespace JV.ResultUtilities.AspNetCore;
 /// <see cref="IProblemDetailsWriter"/> accepts the request, for example <c>Accept: text/html</c>, the
 /// response carries the key's status and an empty body rather than JSON the client did not ask for.
 /// Register an <see cref="IProblemDetailsWriter"/> that accepts the media type to give those clients a body.
+/// The headers the deciding key declares (<c>WithResponseHeader</c>, <c>WithRetryAfter</c>) are on that response too.
+/// </para>
+/// <para>
+/// The body carries the exception's <see cref="ResultException.Extensions"/>, and every registered
+/// <see cref="IResultProblemDetailsEnricher"/> runs once before the status and the body are written.
 /// </para>
 /// </summary>
 public sealed class ResultExceptionHandler(
@@ -46,11 +51,14 @@ public sealed class ResultExceptionHandler(
             return false;
 
         var problem = Build(httpContext, resultException);
+        var failure = Result.Error(resultException.ValidationMessages);
+        await ResultProblemResponse.ApplyAsync(
+            ResultProblemResponse.Describe(httpContext, options.Value, failure, exception, problem), cancellationToken);
 
         // ExceptionHandlerMiddleware has already set the response to 500, and the ProblemDetails writer
         // copies the response status into an unset ProblemDetails.Status — never the other way round.
-        // Setting it here is what puts the chosen status on the wire.
-        httpContext.Response.StatusCode = problem.Status!.Value;
+        // Setting it here, after the enrichers, is what puts the chosen status on the wire.
+        httpContext.Response.StatusCode = problem.Status ?? options.Value.DefaultStatusCode;
         ResultProblemTraceId.WriteHeader(httpContext, problem, options.Value.TraceIdResponseHeader);
 
         // The status is the answer and the body is for clients that accept it. When no writer accepts the
@@ -67,7 +75,10 @@ public sealed class ResultExceptionHandler(
 
     /// <summary>
     /// Builds the problem body without writing it, through the same <see cref="IResultProblemDetailsFactory"/>
-    /// <see cref="TryHandleAsync"/> uses. To answer a failure without throwing, use
+    /// <see cref="TryHandleAsync"/> uses, and adds the exception's <see cref="ResultException.Extensions"/>. An
+    /// extension never replaces a member the factory wrote. The declared headers and the
+    /// <see cref="IResultProblemDetailsEnricher"/>s belong to answering a request, so only
+    /// <see cref="TryHandleAsync"/> applies them. To answer a failure without throwing, use
     /// <see cref="ResultControllerExtensions.ResultProblem"/>, <see cref="ResultHttpResultExtensions.ToProblemResult"/>
     /// or <see cref="IResultProblemDetailsFactory.Create"/> instead.
     /// </summary>
@@ -76,7 +87,11 @@ public sealed class ResultExceptionHandler(
         ArgumentNullException.ThrowIfNull(httpContext);
         ArgumentNullException.ThrowIfNull(exception);
 
-        return FactoryFor(httpContext).Create(httpContext, Result.Error(exception.ValidationMessages));
+        var problem = FactoryFor(httpContext).Create(httpContext, Result.Error(exception.ValidationMessages));
+        foreach (var (name, value) in exception.Extensions)
+            problem.Extensions.TryAdd(name, value);
+
+        return problem;
     }
 
     private IResultProblemDetailsFactory FactoryFor(HttpContext httpContext)

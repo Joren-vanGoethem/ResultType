@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.Mvc;
 
 namespace JV.ResultUtilities.AspNetCore;
@@ -20,7 +21,15 @@ public sealed record ValidationProblemEntry(
     string Key,
     string? Field,
     string Message,
-    IReadOnlyDictionary<string, object?> Parameters);
+    IReadOnlyDictionary<string, object?> Parameters)
+{
+    /// <summary>
+    /// The machine-readable code the message's key declares with <c>WithProblemCode</c>, e.g. <c>rate_limited</c>.
+    /// Left out of the JSON when the key declares none, so a body without codes is unchanged.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Code { get; init; }
+}
 
 /// <summary>
 /// The wire shape <see cref="ResultExceptionHandler"/> writes, for documentation and OpenAPI typing:
@@ -45,4 +54,10 @@ public class ResultProblemDetails : ProblemDetails
 
     /// <summary>One entry per validation message, lossless.</summary>
     public IReadOnlyList<ValidationProblemEntry>? Validation { get; set; }
+
+    /// <summary>
+    /// The machine-readable code (<c>WithProblemCode</c>) of the message whose key decided the status; absent
+    /// when that key declares none.
+    /// </summary>
+    public string? Code { get; set; }
 }

@@ -57,6 +57,22 @@ public static class ResultServiceCollectionExtensions
     }
 
     /// <summary>
+    /// Registers <typeparamref name="TEnricher"/> as an <see cref="IResultProblemDetailsEnricher"/> with
+    /// <paramref name="lifetime"/> (scoped by default, so it can take scoped dependencies). Each enricher runs once
+    /// per failure the package answers, in registration order; registering the same type again changes nothing.
+    /// Safe in a trimmed or Native AOT app: the annotation keeps <typeparamref name="TEnricher"/>'s constructors.
+    /// </summary>
+    public static IServiceCollection AddResultProblemDetailsEnricher<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TEnricher>(
+        this IServiceCollection services,
+        ServiceLifetime lifetime = ServiceLifetime.Scoped)
+        where TEnricher : class, IResultProblemDetailsEnricher
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        services.TryAddEnumerable(ServiceDescriptor.Describe(typeof(IResultProblemDetailsEnricher), typeof(TEnricher), lifetime));
+        return services;
+    }
+
+    /// <summary>
     /// Registers every concrete <see cref="IValidator"/> in <paramref name="assemblies"/> (the calling
     /// assembly when none are given) and installs <see cref="ValidateModelFilter"/> as a global MVC
     /// filter, once. Validators are singletons: an <c>AbstractValidator&lt;T&gt;</c> is a rule set, not

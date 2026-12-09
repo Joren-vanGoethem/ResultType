@@ -7,7 +7,8 @@ using JV.ResultUtilities.Extensions;
 using JV.ResultUtilities.Validation;
 using JV.ResultUtilities.ValidationMessage;
 
-// Starts a minimal API app on a loopback port, sends one request per answer path and checks status and body.
+// Starts a minimal API app on a loopback port, sends one request per answer path and checks status, body and,
+// where a key declares them, headers.
 // The process exits 1 when any check fails; under Native AOT that is what a missing JSON type looks like.
 
 var builder = WebApplication.CreateSlimBuilder(args);
@@ -16,6 +17,7 @@ builder.Logging.SetMinimumLevel(LogLevel.None);
 builder.Services.ConfigureHttpJsonOptions(o => o.SerializerOptions.TypeInfoResolverChain.Insert(0, AppJson.Default));
 builder.Services.AddResultProblemDetails();
 builder.Services.AddResultValidator<CreateOrderValidator>();
+builder.Services.AddResultProblemDetailsEnricher<TenantEnricher>();
 
 await using var app = builder.Build();
 app.UseExceptionHandler();
@@ -63,6 +65,23 @@ internal static class OrderKeys
 
     public static readonly ValidationKeyDefinition LineInvalid = ValidationKeyDefinition.Create("Order.LineInvalid",
         new ValidationParameter("Path", ParameterType.String)).WithFieldParameter("Path");
+
+    public static readonly ValidationKeyDefinition RateLimited = ValidationKeyDefinition.Create("Order.RateLimited")
+        .WithHttpStatus(429).WithRetryAfter(TimeSpan.FromSeconds(30)).WithProblemCode("rate_limited")
+        .WithResponseHeader("X-RateLimit-Policy", m => m.TranslationKey);
+}
+
+/// <summary>Registered in the app's JSON context, so it serializes as a problem extension.</summary>
+internal sealed record Readiness(string Database, string Search);
+
+/// <summary>Activated from DI under Native AOT; adds a member to every handled failure.</summary>
+internal sealed class TenantEnricher : IResultProblemDetailsEnricher
+{
+    public ValueTask EnrichAsync(ResultProblemEnrichmentContext context, CancellationToken cancellationToken)
+    {
+        context.ProblemDetails.Extensions["tenant"] = "acme";
+        return ValueTask.CompletedTask;
+    }
 }
 
 internal sealed class CreateOrderValidator : AbstractValidator<CreateOrder>
@@ -99,6 +118,13 @@ internal static class Orders
             ValidationMessage.Create(OrderKeys.LineInvalid, "lines[0]"),
             ValidationMessage.Create(OrderKeys.LineInvalid, "lines[3]").AtField("lines[3].sku"),
         ]).ToProblemResult());
+        app.MapGet("/orders/limited", IResult () =>
+        {
+            var readiness = new Readiness("ok", "starting");
+            Result.Error(OrderKeys.RateLimited).ThrowIfFailure(new { readiness });
+            return TypedResults.Ok();
+        });
+        app.MapGet("/orders/limited/returned", () => Result.Error(OrderKeys.RateLimited).ToProblemResult());
     }
 }
 
@@ -122,6 +148,10 @@ internal static class Checks
             410, b => Keys(b) == "Order.NotFound" && b.GetProperty("title").GetString() == "Gone");
         failures += await ExpectProblem(client, "per-message field: field parameter and AtField", Get("/orders/lines"),
             400, b => Errors(b) == "lines[0],lines[3].sku" && b.GetProperty("validation")[1].GetProperty("field").GetString() == "lines[3].sku");
+        failures += await ExpectProblem(client, "thrown with extensions: code, Retry-After, header, extension, enricher", Get("/orders/limited"),
+            429, b => Limited(b) && b.GetProperty("readiness").GetProperty("search").GetString() == "starting", LimitedHeaders);
+        failures += await ExpectProblem(client, "ToProblemResult: code, Retry-After, header, enricher", Get("/orders/limited/returned"),
+            429, Limited, LimitedHeaders);
         return failures;
     }
 
@@ -137,14 +167,26 @@ internal static class Checks
     }
 
     private static async Task<int> ExpectProblem(
-        HttpClient client, string label, HttpRequestMessage request, int status, Func<JsonElement, bool> bodyMatches)
+        HttpClient client, string label, HttpRequestMessage request, int status, Func<JsonElement, bool> bodyMatches,
+        Func<HttpResponseMessage, bool>? headersMatch = null)
     {
         using var response = await client.SendAsync(request);
         var text = await response.Content.ReadAsStringAsync();
         var contentType = response.Content.Headers.ContentType?.MediaType;
-        var passed = (int)response.StatusCode == status && contentType == "application/problem+json" && BodyMatches(text, bodyMatches);
-        return Report(label, passed, $"{(int)response.StatusCode} {contentType} {text}");
+        var passed = (int)response.StatusCode == status && contentType == "application/problem+json" && BodyMatches(text, bodyMatches)
+                     && (headersMatch?.Invoke(response) ?? true);
+        var headers = headersMatch is null ? "" : $"Retry-After: {response.Headers.RetryAfter} X-RateLimit-Policy: {string.Join(",", response.Headers.TryGetValues("X-RateLimit-Policy", out var v) ? v : [])} ";
+        return Report(label, passed, $"{(int)response.StatusCode} {contentType} {headers}{text}");
     }
+
+    private static bool Limited(JsonElement body) =>
+        body.GetProperty("code").GetString() == "rate_limited"
+        && body.GetProperty("validation")[0].GetProperty("code").GetString() == "rate_limited"
+        && body.GetProperty("tenant").GetString() == "acme";
+
+    private static bool LimitedHeaders(HttpResponseMessage response) =>
+        response.Headers.RetryAfter?.Delta == TimeSpan.FromSeconds(30)
+        && response.Headers.TryGetValues("X-RateLimit-Policy", out var policy) && policy.Single() == "Order.RateLimited";
 
     private static bool BodyMatches(string text, Func<JsonElement, bool> bodyMatches)
     {
@@ -170,4 +212,5 @@ internal static class Checks
 
 [JsonSerializable(typeof(CreateOrder))]
 [JsonSerializable(typeof(OrderState))]
+[JsonSerializable(typeof(Readiness))]
 internal sealed partial class AppJson : JsonSerializerContext;

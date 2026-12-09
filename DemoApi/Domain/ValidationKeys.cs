@@ -16,10 +16,12 @@ public static class ValidationKeys
         public static readonly ValidationKeyDefinition NameCannotBeEmmpty = ValidationKeyDefinition
             .Create("User.NameCannotBeEmpty");
         
-        // The key declares its HTTP meaning once; the handler answers 404 wherever this key fails.
+        // The key declares its HTTP meaning once; the handler answers 404 wherever this key fails, with
+        // "code": "user_not_found" for clients that branch on a stable code instead of the translated text.
         public static readonly ValidationKeyDefinition NotFound = ValidationKeyDefinition.Create("User.NotFound")
             .WithGuidParameter("Id")
-            .WithHttpStatus(404);
+            .WithHttpStatus(404)
+            .WithProblemCode("user_not_found");
 
         public static readonly ValidationKeyDefinition EmailInvalid = ValidationKeyDefinition.Create("User.EmailInvalid")
         // do not use email parameter here, because we are expecting an INVALID email,

@@ -177,6 +177,26 @@ public sealed class ResultProblemDetailsOptions
     }
 
     /// <summary>
+    /// The message that decided <paramref name="statusCode"/> for <paramref name="messages"/>: the body's top-level
+    /// <c>code</c> and the response headers (<c>WithResponseHeader</c>, <c>WithRetryAfter</c>) come from it. Among
+    /// the messages whose <see cref="ResolveStatus"/> is <paramref name="statusCode"/>, the default rule's winner
+    /// (<see cref="StatusPrecedence"/>, then <c>WithHttpStatusPriority</c>, then the first). With the default
+    /// rule that is the message that selected the status; with a custom selector it is the best-ranked message
+    /// that answers the chosen status. When none answers it (a status override such as
+    /// <c>ResultProblem(failure, 422)</c>), the default rule's winner among all messages. Null for no messages.
+    /// </summary>
+    public ValidationMessage? SelectMessage(IReadOnlyList<ValidationMessage> messages, int statusCode)
+    {
+        ArgumentNullException.ThrowIfNull(messages);
+        if (messages.Count == 0) return null;
+
+        var resolved = messages.Select(m => (Message: m, Status: ResolveStatus(m))).ToArray();
+        var answering = resolved.Where(r => r.Status == statusCode).ToArray();
+        var pool = answering.Length > 0 ? answering : resolved;
+        return HttpStatusSelection.SelectCandidate(pool, PrecedenceOf).Message;
+    }
+
+    /// <summary>
     /// Applies <see cref="StatusSelector"/> to bare statuses, or else picks the highest. Without the
     /// messages it cannot see <see cref="StatusPrecedence"/>, key priorities or
     /// <see cref="MessageStatusSelector"/>; the package itself calls

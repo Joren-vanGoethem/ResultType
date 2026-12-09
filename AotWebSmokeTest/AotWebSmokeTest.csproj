@@ -3,7 +3,8 @@
     <!--
         Publishes a minimal API app with Native AOT, starts it on a loopback port and checks the problem bodies
         of JV.ResultUtilities.AspNetCore over HTTP: a WithResultValidation() failure, a ToProblemResult() answer,
-        an IResultProblemDetailsFactory body with a status override and a thrown ResultException. CI publishes and runs it in the "Native AOT smoke test" step; locally:
+        an IResultProblemDetailsFactory body with a status override, a thrown ResultException, and a key's problem code,
+        Retry-After and declared header with a thrown extension and an enricher. CI publishes and runs it in the "Native AOT smoke test" step; locally:
             dotnet publish AotWebSmokeTest -c Release -r linux-x64
             AotWebSmokeTest/bin/Release/net11.0/linux-x64/publish/AotWebSmokeTest
     -->

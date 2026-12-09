@@ -1,3 +1,4 @@
+using JV.ResultUtilities.Extensions;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.WebUtilities;
@@ -13,7 +14,9 @@ using ValidationMessage = JV.ResultUtilities.ValidationMessage.ValidationMessage
 /// <summary>
 /// The package's <see cref="IResultProblemDetailsFactory"/>: builds the RFC 9457 problem body for failed
 /// validation messages. The status comes from the failing keys, <c>detail</c> is the translated messages,
-/// and the <c>errors</c> and <c>validation</c> extensions carry the structured form.
+/// and the <c>errors</c> and <c>validation</c> extensions carry the structured form. <c>code</c> is the
+/// <c>WithProblemCode</c> of the message that decided the status (<see cref="ResultProblemDetailsOptions.SelectMessage"/>),
+/// and each <c>validation</c> entry carries its own key's code; both are left out when the key declares none.
 /// <see cref="ResultExceptionHandler"/>,
 /// <see cref="ResultEndpointConventionBuilderExtensions.WithResultValidation{TBuilder}"/>,
 /// <see cref="ResultProblemHttpResult"/> and <see cref="ResultControllerExtensions.ResultProblem"/> all build
@@ -114,6 +117,10 @@ public sealed class ResultProblemDetailsFactory : IResultProblemDetailsFactory
         ResultProblemTraceId.Stamp(httpContext, problem, opts.TraceIdFormat);
         problem.Extensions["requestId"] = httpContext.TraceIdentifier;
 
+        var code = opts.SelectMessage(messages, statusCode)?.GetProblemCode();
+        if (code != null)
+            problem.Extensions["code"] = code;
+
         if (opts.IncludeErrorsExtension)
             problem.Extensions["errors"] = BuildErrors(messages, translated, opts);
 
@@ -154,7 +161,10 @@ public sealed class ResultProblemDetailsFactory : IResultProblemDetailsFactory
                 m.TranslationKey,
                 opts.RenderField(m),
                 translated[i],
-                m.RedactedNamedParameters);
+                m.RedactedNamedParameters)
+            {
+                Code = m.GetProblemCode(),
+            };
         }
 
         return entries;

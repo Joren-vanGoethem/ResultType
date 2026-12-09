@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.AspNetCore.Http.Metadata;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 
 namespace JV.ResultUtilities.AspNetCore;
 
@@ -36,18 +37,22 @@ public sealed class ResultProblemHttpResult : IResult, IContentTypeHttpResult, I
     public string ContentType => ResultProblemResponseMetadata.ContentType;
 
     /// <summary>
-    /// Builds the body for the current request, then writes it the way <see cref="ProblemHttpResult"/>
+    /// Builds the body for the current request, sets the headers the deciding key declares, runs every
+    /// <see cref="IResultProblemDetailsEnricher"/>, then writes the body the way <see cref="ProblemHttpResult"/>
     /// does: status from the body, through <see cref="IProblemDetailsService"/>, JSON as the fallback.
     /// </summary>
-    public Task ExecuteAsync(HttpContext httpContext)
+    public async Task ExecuteAsync(HttpContext httpContext)
     {
         ArgumentNullException.ThrowIfNull(httpContext);
 
-        var factory = httpContext.RequestServices.GetRequiredService<IResultProblemDetailsFactory>();
-        var problem = factory.Create(httpContext, Failure);
-        ResultProblemTraceId.WriteHeader(httpContext, problem);
+        var services = httpContext.RequestServices;
+        var problem = services.GetRequiredService<IResultProblemDetailsFactory>().Create(httpContext, Failure);
+        var options = services.GetRequiredService<IOptions<ResultProblemDetailsOptions>>().Value;
+        await ResultProblemResponse.ApplyAsync(
+            ResultProblemResponse.Describe(httpContext, options, Failure, exception: null, problem), httpContext.RequestAborted);
+        ResultProblemTraceId.WriteHeader(httpContext, problem, options.TraceIdResponseHeader);
 
-        return TypedResults.Problem(problem).ExecuteAsync(httpContext);
+        await TypedResults.Problem(problem).ExecuteAsync(httpContext);
     }
 
     /// <summary>
