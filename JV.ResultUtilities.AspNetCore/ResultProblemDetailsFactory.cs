@@ -27,22 +27,6 @@ using ValidationMessage = JV.ResultUtilities.ValidationMessage.ValidationMessage
 /// </summary>
 public sealed class ResultProblemDetailsFactory : IResultProblemDetailsFactory
 {
-    private static readonly Dictionary<int, string> StatusCodeTypeUris = new()
-    {
-        [400] = "https://tools.ietf.org/html/rfc9110#section-15.5.1",
-        [401] = "https://tools.ietf.org/html/rfc9110#section-15.5.2",
-        [403] = "https://tools.ietf.org/html/rfc9110#section-15.5.4",
-        [404] = "https://tools.ietf.org/html/rfc9110#section-15.5.5",
-        [405] = "https://tools.ietf.org/html/rfc9110#section-15.5.6",
-        [409] = "https://tools.ietf.org/html/rfc9110#section-15.5.10",
-        [410] = "https://tools.ietf.org/html/rfc9110#section-15.5.11",
-        [412] = "https://tools.ietf.org/html/rfc9110#section-15.5.13",
-        [422] = "https://tools.ietf.org/html/rfc9110#section-15.5.21",
-        [423] = "https://tools.ietf.org/html/rfc4918#section-11.3",
-        [500] = "https://tools.ietf.org/html/rfc9110#section-15.6.1",
-        [503] = "https://tools.ietf.org/html/rfc9110#section-15.6.4",
-    };
-
     private readonly IResultMessageTranslator _translator;
     private readonly IOptions<ResultProblemDetailsOptions> _options;
     private readonly ILogger _logger;
@@ -128,15 +112,15 @@ public sealed class ResultProblemDetailsFactory : IResultProblemDetailsFactory
 
     /// <summary>
     /// The members every problem body of this package has, and the whole body for an exception the handler answers
-    /// without a Result failure: <c>type</c>, <c>title</c>, <c>status</c>, <c>instance</c>, <c>traceId</c> and
-    /// <c>requestId</c>. Nothing in it comes from an exception.
+    /// without a Result failure: <c>type</c> (<see cref="ResultProblemTypes.For"/>), <c>title</c>, <c>status</c>,
+    /// <c>instance</c>, <c>traceId</c> and <c>requestId</c>. Nothing in it comes from an exception.
     /// </summary>
     internal static ProblemDetails CreateGenericProblem(HttpContext httpContext, int statusCode, ResultProblemDetailsOptions opts)
     {
         var problem = new ProblemDetails
         {
             Status = statusCode,
-            Type = StatusCodeTypeUris.GetValueOrDefault(statusCode, "about:blank"),
+            Type = ResultProblemTypes.For(statusCode),
             Title = ReasonPhrases.GetReasonPhrase(statusCode),
             Instance = $"{httpContext.Request.Method} {httpContext.Request.Path}",
         };
