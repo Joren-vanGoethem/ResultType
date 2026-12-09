@@ -179,7 +179,8 @@ namespace JV.ResultUtilities.Extensions
             }
         }
 
-        private static string KeyOf(ValidationMessage.ValidationMessage message)
+        /// <summary>The key a message matches on: its definition's key, else its translation key.</summary>
+        internal static string KeyOf(ValidationMessage.ValidationMessage message)
             => message.KeyDefinition?.Key ?? message.TranslationKey;
 
         extension(IEnumerable<Result> results)
