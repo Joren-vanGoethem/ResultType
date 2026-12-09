@@ -51,6 +51,10 @@ A practical guide to every feature in JV.ResultUtilities, with real-world exampl
 - [Async Pipelines](#async-pipelines)
   - [Passing a cancellation token](#passing-a-cancellation-token)
   - [Performance](#performance)
+- [Testing (JV.ResultUtilities.Testing)](#testing-jvresultutilitiestesting)
+  - [Result Assertions](#result-assertions)
+  - [Finding Every Key](#finding-every-key)
+  - [Translation Coverage](#translation-coverage)
 
 ---
 
@@ -526,7 +530,7 @@ Any other enumerable, such as a `List<T>` or an `int[]`, fills the parameters by
 
 ### Trimming and Native AOT
 
-Both packages set `IsAotCompatible`, so they build with the trim and AOT analyzers and report no warnings. In your own trimmed or Native AOT app, what matters is which overload a call binds to.
+Every package sets `IsAotCompatible`, so each builds with the trim and AOT analyzers and reports no warnings. In `JV.ResultUtilities.Testing`, only a call to `ValidationKeyCatalog.FromAssemblyClosure` warns, because that method is marked `[RequiresUnreferencedCode]`; see [Testing](#testing-jvresultutilitiestesting). In your own trimmed or Native AOT app, what matters is which overload a call binds to.
 
 These calls are safe and raise no warning:
 
@@ -1604,3 +1608,57 @@ dotnet run -c Release --project JV.ResultUtilities.Benchmarks -- --filter '*'
 ```
 
 Each benchmark runs twice: against the library built with state machines (`StateMachine`, the baseline) and with runtime async (`RuntimeAsync`). To build the libraries with runtime async yourself, pass `-p:RuntimeAsync=true` to `dotnet build`, `dotnet test` or `dotnet pack`.
+
+## Testing (JV.ResultUtilities.Testing)
+
+A separate package holds the test code that consumers kept writing themselves. It depends on no test framework. A failed assertion throws `ResultAssertionException`, which xUnit, NUnit and MSTest all report as a failed test.
+
+### Result Assertions
+
+```c#
+ResultAssert.Succeeded(result);
+var user = ResultAssert.Succeeded(service.GetUser(id));                      // the value of a Result<T>
+var message = ResultAssert.HasError(result, ValidationKeys.User.NameTooLong); // the first matching message
+ResultAssert.FailedWithExactly(result, ValidationKeys.User.NameTooLong, ValidationKeys.User.EmailInvalid);
+```
+
+`Assert.True(result.HasError(key))` fails with `Expected: True, Actual: False`. A failed `ResultAssert` lists what the result carried:
+
+```text
+Expected a failed result with key 'User.EmailInvalid', but it failed with 1 message:
+  - User.NameTooLong (Name: "a-very-long-name", MaxLength: 10)
+```
+
+`FailedWithExactly` ignores order but counts repeats, and names the `missing` and `unexpected` keys.
+
+The message shows each message's field and parameters from `RedactedField` and `RedactedNamedParameters`, so a parameter marked with `WithSensitiveParameter` prints as `"***"` in test output.
+
+**Use `ResultAssert` when:** a test checks which keys a result failed with. Use `HasError`'s returned message to assert on its parameters.
+
+### Finding Every Key
+
+```c#
+var catalog = ValidationKeyCatalog.FromAssemblyClosure(typeof(ValidationKeys).Assembly);
+```
+
+The catalog reads every static field and static property of type `ValidationKeyDefinition`, public or not, in nested types too. It covers the root assembly and every assembly it references. It does not follow framework assemblies (signed with a Microsoft key). It scans only the assemblies that reference JV.ResultUtilities, so it needs no list of assembly prefixes. A reference that fails to load, or a static initializer that throws, lands in `catalog.Failures` instead of failing the scan. The scan uses reflection and is marked `[RequiresUnreferencedCode]`. `ValidationKeyCatalog.From(keys)` builds a catalog without reflection.
+
+### Translation Coverage
+
+```c#
+var resources = ResxTranslationSource.FromDirectory("../../../../MyApi/Translations", "Translations");
+
+TranslationCoverage.Verify(catalog, resources, [new CultureInfo("en"), new CultureInfo("nl")])
+    .ThrowIfIncomplete();
+```
+
+The report covers four checks:
+
+- A key no culture translates.
+- A key one culture lacks.
+- A resource no key uses.
+- A resource whose `{n}` placeholders are not exactly `{0}` to `{count - 1}` for the key's parameters.
+
+The last check catches a missing parameter in a test, before a user sees it at runtime. The lookup falls back from `nl-BE` to `nl` to the neutral resources, the way `ResourceManager` and `StringLocalizerResultMessageTranslator<TResource>` do. A gap that the translator's `DefaultCulture` would fill is still reported, because the reader would see another language. `ResxTranslationSource` parses the `.resx` XML directly. Implement `ITranslationSource` for translations kept elsewhere. The DemoApi's `TranslationTests` runs this check against its own `.resx` files.
+
+See the [package README](JV.ResultUtilities.Testing/README.md) for every rule.

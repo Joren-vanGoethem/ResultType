@@ -37,6 +37,8 @@ Expected a failed result with key 'User.EmailInvalid', but it failed with 1 mess
 - Keys compare on `ValidationKeyDefinition.Key`, the same way `result.HasError(key)` compares them.
 - `FailedWithExactly` ignores order but counts repeats. A key listed once matches one message. The failure message names the `missing` and the `unexpected` keys.
 - When a key's translation key differs from the key, the message shows it as `[translation key ...]`.
+- When the message names a field, the message shows it as `[field ...]`.
+- Parameter values and the field come from `RedactedNamedParameters` and `RedactedField`. A parameter the key marks with `WithSensitiveParameter` prints as `"***"`, so a secret never reaches test output or a CI log. The message `HasError` returns still holds the real values.
 
 ## Finding every key
 
@@ -80,12 +82,13 @@ Placeholders do not match the key's parameters:
 ```
 
 - Resources are looked up by each key's `TranslationKey`. The lookup falls back the way `ResourceManager` does: `nl-BE`, then `nl`, then the neutral `Translations.resx`.
+- These are the lookup and formatting rules of `StringLocalizerResultMessageTranslator<TResource>` in JV.ResultUtilities.AspNetCore, with one difference. That translator's `DefaultCulture` fills a culture's gap with another language. Coverage still reports the gap, because the reader would see the wrong language.
 - The report has five kinds of `TranslationIssue`:
   - `MissingKey`: no culture translates the key.
   - `CultureGap`: one culture lacks a key that another culture translates.
   - `ExtraResource`: no key uses the resource.
   - `PlaceholderMismatch`: the placeholders are not exactly `{0}` to `{count - 1}`.
-  - `InvalidFormat`: `string.Format` would throw on the text.
+  - `InvalidFormat`: `string.Format` would throw on the text. This applies only to a key with parameters. Like the shipped translator, coverage shows the text of a key without parameters as written, so a stray brace in it is fine and only a `{n}` placeholder is reported.
 - Placeholders are counted by index. `{0,-10}`, `{1:N0}` and a repeated `{0}` all count, and an escaped `{{0}}` does not.
 - `ResxTranslationSource` reads `{baseName}.resx` and `{baseName}.{culture}.resx` with `System.Xml.Linq`. It needs no ResX designer and no System.Windows.Forms. It skips file, image and serialized-object entries. A directory that does not exist throws `DirectoryNotFoundException` with the full path.
 - `Verify` returns a `TranslationCoverageReport`. Call `ThrowIfIncomplete()`, or assert on `report.Issues` with your own framework.
