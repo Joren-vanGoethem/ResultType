@@ -44,6 +44,7 @@ A practical guide to every feature in JV.ResultUtilities, with real-world exampl
   - [Choosing one status for several messages](#choosing-one-status-for-several-messages)
   - [Runtime fields in `errors` and `validation`](#runtime-fields-in-errors-and-validation)
   - [Problem codes, headers, extensions and enrichers](#problem-codes-headers-extensions-and-enrichers)
+  - [Unexpected exceptions and failure observers](#unexpected-exceptions-and-failure-observers)
 - [Async Pipelines](#async-pipelines)
   - [Passing a cancellation token](#passing-a-cancellation-token)
   - [Performance](#performance)
@@ -1110,8 +1111,10 @@ In a trimmed or Native AOT app, register each validator with `AddResultValidator
   [Choosing one status for several messages](#choosing-one-status-for-several-messages).
 - The body is RFC 9457 `application/problem+json` with `detail` (translated messages joined), `errors`
   (field → messages, ASP.NET's own shape) and `validation` (key, field, message, named parameters).
-- Only `ResultException` is handled; other exceptions stay with the framework's default handling, so no
-  exception message ever leaks through this package.
+- By default only `ResultException` is handled; other exceptions stay with the framework's default
+  handling. `HandleUnexpectedExceptions` and `MapException<T>()` answer them with the same body shape
+  instead ([Unexpected exceptions and failure observers](#unexpected-exceptions-and-failure-observers)).
+  Either way no exception message ever leaks through this package.
 - A client that does not accept JSON, such as a browser sending `Accept: text/html`, gets the key's
   status (400, 404, …) with an empty body, and nothing is logged as an unhandled error. Register an
   `IProblemDetailsWriter` for its media type to send it a body.
@@ -1332,6 +1335,54 @@ builder.Services.AddResultProblemDetailsEnricher<TenantEnricher>();   // scoped 
   can change the body, the status and the headers.
 - `IResultProblemDetailsFactory.Create` and `ResultExceptionHandler.Build` stay synchronous and only build
   a body, so enrichers do not run there.
+
+### Unexpected exceptions and failure observers
+
+Opt in to answering every other exception with the shape of a Result problem, and observe every failure the
+package answers:
+
+```c#
+builder.Services.AddResultProblemDetails(options =>
+{
+    options.HandleUnexpectedExceptions = true;          // default false: the framework's own 500
+    options.UnexpectedExceptionStatus = 500;            // default 500
+    options.UnexpectedExceptionLogLevel = LogLevel.Error;
+    options.MapException<ApplicationException>(400);    // a fixed status, with or without the option above
+});
+builder.Services.AddResultFailureObserver<AuditObserver>();   // scoped by default
+```
+
+```c#
+public sealed class AuditObserver(ILogger<AuditObserver> logger) : IResultFailureObserver
+{
+    public ValueTask OnFailureAsync(ResultFailureContext context, CancellationToken cancellationToken)
+    {
+        logger.LogInformation("Audit {Kind} {Status} {ExceptionType} {TraceId}", context.Kind, context.ProblemDetails.Status,
+            context.Exception?.GetType().FullName, context.ProblemDetails.Extensions["traceId"]);
+        return ValueTask.CompletedTask;
+    }
+}
+```
+
+- `throw new InvalidOperationException("secret")` answers a 500 with `type`, `title`, `status`, `instance`,
+  `traceId` and `requestId`, and no `detail`: the message never reaches the client. The handler logs the
+  exception at `UnexpectedExceptionLogLevel` with the trace id and the `traceparent`; `UseExceptionHandler`
+  logs nothing for an exception a handler answered.
+- `MapException<T>(status)` matches `T` and its subclasses; the most derived mapped type wins. A
+  `ResultException` keeps its keys' status, a `BadHttpRequestException` keeps its own, and a client abort is
+  never answered (the middleware sets 499 first). An exception answered below 500 logs at
+  `ValidationFailureLogLevel`.
+- Enrichers run for Result failures only. `CustomizeProblemDetails` runs for every answer.
+- Every observer runs once per answered failure, in registration order, after the response is written: a
+  thrown or returned Result failure (`ResultFailure`), a mapped exception (`MappedException`) and an opted-in
+  unexpected one (`UnexpectedException`). It sees the final body, after the enrichers and
+  `CustomizeProblemDetails`. `Exception` is `null` on the returned paths, and `Failure` is `null` for an
+  exception.
+- An observer that throws is logged at `Error` and the next one still runs: a failed audit write never turns
+  a 400 into a 500.
+
+With every option off and no observer registered, nothing changes: a non-Result exception gets the
+framework's 500, with the `traceparent` as `traceId` and no `instance` or `requestId`.
 
 ## Async Pipelines
 

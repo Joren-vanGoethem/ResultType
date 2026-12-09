@@ -49,9 +49,11 @@ The body:
 - `errors` uses ASP.NET Core's own `ValidationProblemDetails` shape (field → messages), so a client's
   existing model-binding error path handles domain failures too.
 - `validation` is lossless: stable key to branch on, field, translated message, named raw parameters.
-- The handler answers **only** `ResultException`. Anything else returns `false` and the framework's
-  default handling logs it and writes a 500 with no exception message — so this package never leaks
-  one.
+- By default the handler answers **only** `ResultException`. Anything else returns `false` and the
+  framework's default handling logs it and writes a 500 with no exception message — so this package never
+  leaks one. Opt in to answering other exceptions with the same body shape, still without the message,
+  through `HandleUnexpectedExceptions` and `MapException<T>()`; see
+  [Unexpected exceptions](#unexpected-exceptions-handleunexpectedexceptions-and-mapexception).
 - A `ResultException` is always handled, whatever the client accepts, so it never reaches an
   `ExceptionHandlingPath` such as `UseExceptionHandler("/Error")`. A client whose `Accept` header
   excludes JSON (a browser sends `Accept: text/html`) gets the key's status and an empty body with no
@@ -213,7 +215,8 @@ builder.Services.AddResultProblemDetails(options =>
   the step, free to set `traceId` itself. A callback you assign in your own `PostConfigure` registered
   after `AddResultProblemDetails` replaces the step.
 - Only bodies this package builds are touched. The framework's own 500 for any other exception keeps
-  its `traceparent`.
+  its `traceparent`; with `HandleUnexpectedExceptions` the handler builds that 500 too, and it carries the
+  configured form.
 
 ## Controllers: `ResultProblem`
 
@@ -544,7 +547,9 @@ builder.Services.AddResultProblemDetailsEnricher<TenantEnricher>();   // Service
 
 - Every registered enricher runs once per answered failure, in registration order: a thrown
   `ResultException`, `ToProblemResult()`, `WithResultValidation()` and `ResultProblem`. A second
-  `AddResultProblemDetailsEnricher<T>()` for the same type changes nothing.
+  `AddResultProblemDetailsEnricher<T>()` for the same type changes nothing. An exception answered through
+  `MapException<T>()` or `HandleUnexpectedExceptions` has no Result failure and runs no enricher; an
+  [observer](#observing-failures-iresultfailureobserver) sees it.
 - Enrichers are resolved from `HttpContext.RequestServices`, so scoped enrichers and scoped dependencies
   work.
 - `ResultProblemEnrichmentContext` carries `HttpContext`, `Failure`, `Exception` (the thrown exception;
@@ -555,3 +560,99 @@ builder.Services.AddResultProblemDetailsEnricher<TenantEnricher>();   // Service
   after `CustomizeProblemDetails`, which `ResultProblem` runs when it creates the result.
 - `IResultProblemDetailsFactory.Create` and `ResultExceptionHandler.Build` stay synchronous and only build
   a body: no enrichers, no headers. `Build` does add the exception's extensions.
+
+## Unexpected exceptions: `HandleUnexpectedExceptions` and `MapException`
+
+By default an exception that is not a `ResultException` is the framework's: its 500 has a different title, no
+`instance` or `requestId`, and the `traceparent` as `traceId`. Turn on `HandleUnexpectedExceptions` to answer it
+with the shape of a Result problem instead, and list exception types an API answers with a fixed status:
+
+```csharp
+builder.Services.AddResultProblemDetails(o =>
+{
+    o.HandleUnexpectedExceptions = true;              // default false
+    o.UnexpectedExceptionStatus = 500;                // default 500
+    o.UnexpectedExceptionLogLevel = LogLevel.Error;   // default Error
+    o.MapException<ApplicationException>(400);        // works with HandleUnexpectedExceptions off too
+});
+```
+
+`throw new InvalidOperationException("secret")` then answers:
+
+```json
+{
+  "type": "https://tools.ietf.org/html/rfc9110#section-15.6.1",
+  "title": "Internal Server Error",
+  "status": 500,
+  "instance": "GET /api/orders",
+  "traceId": "4bf92f3577b34da6a3ce929d0e0e4736",
+  "requestId": "0HNQ…"
+}
+```
+
+- The body never carries `detail` or anything else from the exception (ASVS 5.0.0 V16.5.1). `errors`,
+  `validation` and `code` describe validation messages, so they are left out. `traceId` follows
+  `TraceIdFormat`, and `TraceIdResponseHeader` is written as for a Result failure. The exception still reaches
+  `ProblemDetailsContext.Exception`, so a `CustomizeProblemDetails` of your own can see it; keep its message
+  out of the body there too.
+- The handler logs the exception at `UnexpectedExceptionLogLevel`, under the `ResultExceptionHandler`
+  category, with the method, path, exception type, status, `traceId`, `traceparent` and `requestId`.
+  `UseExceptionHandler` logs nothing for an exception a handler answered, so this is the one log line. An
+  exception answered with a status below 500 logs at `ValidationFailureLogLevel`.
+- `MapException<TException>(status)` answers `TException` and every type derived from it with `status` and the
+  same generic body. When several mapped types match, the most derived wins
+  (`MapException<ArgumentException>(422).MapException<Exception>(503)` answers an `ArgumentNullException` with
+  422). It applies whether or not `HandleUnexpectedExceptions` is on, because listing a type is already the
+  opt-in. A `ResultException` always answers with its keys' status, whatever is mapped.
+- A `BadHttpRequestException` (a request body too large, a malformed request) keeps its own status, as the
+  framework gives it. `ExceptionHandlerOptions.StatusCodeSelector` does not apply to an exception the handler
+  answers; list the type with `MapException<T>()` instead.
+- A request the client aborted is never answered: `UseExceptionHandler` sets 499 for an
+  `OperationCanceledException` or `IOException` once `RequestAborted` fires, before any handler runs, and the
+  handler returns `false` for one too. An `OperationCanceledException` that is not a client abort, such as an
+  `HttpClient` timeout, is a fault and answers `UnexpectedExceptionStatus`.
+- As for a `ResultException`, an answered exception counts as handled whatever the client accepts: a client
+  that accepts no JSON gets the status and an empty body.
+- In Development, `WebApplication` puts the developer exception page outside `UseExceptionHandler`. The
+  middleware answers every exception before the page sees it, with or without this option, so the page does not
+  show the message either.
+
+## Observing failures: `IResultFailureObserver`
+
+To write an audit row, count a metric or raise an alert for every failure, register an observer:
+
+```csharp
+public sealed class AuditObserver(AuditDbContext db) : IResultFailureObserver
+{
+    public async ValueTask OnFailureAsync(ResultFailureContext context, CancellationToken cancellationToken)
+    {
+        db.Failures.Add(new FailureRow(
+            context.Kind.ToString(),
+            context.Exception?.GetType().FullName,              // the type, never the message
+            context.ProblemDetails.Status,
+            context.ProblemDetails.Extensions["traceId"] as string));
+        await db.SaveChangesAsync(cancellationToken);
+    }
+}
+
+builder.Services.AddResultFailureObserver<AuditObserver>();   // ServiceLifetime.Scoped by default
+```
+
+- Every registered observer runs once per answered failure, in registration order: a thrown `ResultException`,
+  `ToProblemResult()`, `WithResultValidation()`, `ResultProblem`, a mapped exception and, with
+  `HandleUnexpectedExceptions`, any other exception. An exception the handler leaves to the framework is not
+  observed. A second `AddResultFailureObserver<T>()` for the same type changes nothing.
+- Observers are resolved from `HttpContext.RequestServices`, so scoped observers and scoped dependencies such
+  as a `DbContext` work.
+- `ResultFailureContext` carries `HttpContext`, `Kind` (`ResultFailure`, `MappedException` or
+  `UnexpectedException`), `Failure` (the failed result; `null` for an exception), `Exception` (`null` on the
+  returned paths) and `ProblemDetails`.
+- An observer runs after the response is written, so it sees the final body: after every enricher and after
+  `CustomizeProblemDetails`. It cannot change the answer.
+- The returned paths are observed too, which is why the observer takes a context rather than an `Exception`:
+  whether an action throws or returns a failure is a style choice that should not decide what gets audited.
+- An observer that throws is logged at `Error` under the `JV.ResultUtilities.AspNetCore.IResultFailureObserver`
+  category, and the next observer still runs. The answer is already on the wire, so a failed audit write never
+  turns a 400 into a 500 or aborts the response. An audit that must never be lost needs its own retry or
+  outbox; the observer is not the place to reject a request.
+- `ResultHubFilter` answers no HTTP request and runs no observer.
