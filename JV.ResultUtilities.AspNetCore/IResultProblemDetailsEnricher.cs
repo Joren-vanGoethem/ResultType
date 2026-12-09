@@ -15,7 +15,10 @@ using ValidationMessage = JV.ResultUtilities.ValidationMessage.ValidationMessage
 /// <see cref="ResultHttpResultExtensions.ToProblemResult"/>, <c>WithResultValidation()</c> and
 /// <see cref="ResultControllerExtensions.ResultProblem"/>. Enrichers are resolved from
 /// <see cref="HttpContext.RequestServices"/>, so a scoped enricher and scoped dependencies work; register one
-/// with <see cref="ResultServiceCollectionExtensions.AddResultProblemDetailsEnricher{TEnricher}"/>.
+/// with <see cref="ResultServiceCollectionExtensions.AddResultProblemDetailsEnricher{TEnricher}"/>. An exception
+/// answered through <see cref="ResultProblemDetailsOptions.MapException{TException}"/> or
+/// <see cref="ResultProblemDetailsOptions.HandleUnexpectedExceptions"/> carries no Result failure and runs no enricher;
+/// <see cref="IResultFailureObserver"/> sees those.
 /// <para>
 /// An enricher runs after the body is built and the key's declared headers are set, and before the status and
 /// the body are written, so it can change the body, the status and the headers. It does not run for

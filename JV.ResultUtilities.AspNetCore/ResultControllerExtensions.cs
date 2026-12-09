@@ -18,7 +18,7 @@ public static class ResultControllerExtensions
     /// it runs <see cref="ProblemDetailsOptions.CustomizeProblemDetails"/> when it is created, with no
     /// <see cref="ProblemDetailsContext.Exception"/>. The headers the deciding key declares,
     /// <see cref="ResultProblemDetailsOptions.TraceIdResponseHeader"/> and every <see cref="IResultProblemDetailsEnricher"/>
-    /// are applied when the result executes.
+    /// are applied when the result executes, and every <see cref="IResultFailureObserver"/> runs after it is written.
     /// </para>
     /// </summary>
     /// <param name="controller">The controller answering the request.</param>
@@ -45,8 +45,8 @@ public static class ResultControllerExtensions
     }
 
     /// <summary>
-    /// Writes the declared headers and the trace id header, and runs the enrichers, when it executes, so a result
-    /// a filter replaces leaves no header behind and runs no enricher.
+    /// Writes the declared headers and the trace id header, and runs the enrichers and the observers, when it
+    /// executes, so a result a filter replaces leaves no header behind and runs no enricher or observer.
     /// </summary>
     private sealed class ResultProblemObjectResult : ObjectResult
     {
@@ -63,19 +63,26 @@ public static class ResultControllerExtensions
         {
             ArgumentNullException.ThrowIfNull(context);
 
-            if (Value is ProblemDetails problem)
-                await PrepareAsync(context.HttpContext, problem);
+            // A filter that replaced the value with something else left no problem to prepare or observe.
+            if (Value is not ProblemDetails problem)
+            {
+                await base.ExecuteResultAsync(context);
+                return;
+            }
 
+            var answered = await PrepareAsync(context.HttpContext, problem);
             await base.ExecuteResultAsync(context);
+            await ResultProblemResponse.NotifyAsync(answered, context.HttpContext.RequestAborted);
         }
 
-        private async Task PrepareAsync(HttpContext httpContext, ProblemDetails problem)
+        private async Task<ResultProblemEnrichmentContext> PrepareAsync(HttpContext httpContext, ProblemDetails problem)
         {
             var options = httpContext.RequestServices.GetRequiredService<IOptions<ResultProblemDetailsOptions>>().Value;
-            await ResultProblemResponse.ApplyAsync(
-                ResultProblemResponse.Describe(httpContext, options, _failure, exception: null, problem), httpContext.RequestAborted);
+            var answered = ResultProblemResponse.Describe(httpContext, options, _failure, exception: null, problem);
+            await ResultProblemResponse.ApplyAsync(answered, httpContext.RequestAborted);
             StatusCode = problem.Status;
             ResultProblemTraceId.WriteHeader(httpContext, problem, options.TraceIdResponseHeader);
+            return answered;
         }
     }
 }

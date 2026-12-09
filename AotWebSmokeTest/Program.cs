@@ -15,9 +15,15 @@ var builder = WebApplication.CreateSlimBuilder(args);
 builder.WebHost.UseUrls("http://127.0.0.1:0");
 builder.Logging.SetMinimumLevel(LogLevel.None);
 builder.Services.ConfigureHttpJsonOptions(o => o.SerializerOptions.TypeInfoResolverChain.Insert(0, AppJson.Default));
-builder.Services.AddResultProblemDetails();
+builder.Services.AddResultProblemDetails(o =>
+{
+    o.HandleUnexpectedExceptions = true;
+    o.MapException<ApplicationException>(400);
+});
 builder.Services.AddResultValidator<CreateOrderValidator>();
 builder.Services.AddResultProblemDetailsEnricher<TenantEnricher>();
+builder.Services.AddSingleton<FailureLog>();
+builder.Services.AddResultFailureObserver<AuditObserver>();
 
 await using var app = builder.Build();
 app.UseExceptionHandler();
@@ -26,6 +32,7 @@ await app.StartAsync();
 
 using var client = new HttpClient { BaseAddress = new Uri(app.Urls.First()) };
 var failures = await Checks.RunAsync(client);
+failures += Checks.Observed(app.Services.GetRequiredService<FailureLog>());
 await app.StopAsync();
 
 Console.WriteLine(failures == 0 ? "OK: every HTTP check passed" : $"FAILED: {failures} check(s)");
@@ -84,6 +91,22 @@ internal sealed class TenantEnricher : IResultProblemDetailsEnricher
     }
 }
 
+/// <summary>Where <see cref="AuditObserver"/> writes, one line per answered failure.</summary>
+internal sealed class FailureLog
+{
+    public System.Collections.Concurrent.ConcurrentQueue<string> Lines { get; } = new();
+}
+
+/// <summary>Activated from DI, scoped, under Native AOT; records every answered failure.</summary>
+internal sealed class AuditObserver(FailureLog log) : IResultFailureObserver
+{
+    public ValueTask OnFailureAsync(ResultFailureContext context, CancellationToken cancellationToken)
+    {
+        log.Lines.Enqueue($"{context.Kind} {context.HttpContext.Request.Path} {context.ProblemDetails.Status}");
+        return ValueTask.CompletedTask;
+    }
+}
+
 internal sealed class CreateOrderValidator : AbstractValidator<CreateOrder>
 {
     public CreateOrderValidator()
@@ -125,6 +148,8 @@ internal static class Orders
             return TypedResults.Ok();
         });
         app.MapGet("/orders/limited/returned", () => Result.Error(OrderKeys.RateLimited).ToProblemResult());
+        app.MapGet("/orders/fault", IResult () => throw new InvalidOperationException("secret connection string"));
+        app.MapGet("/orders/rejected", IResult () => throw new ApplicationException("secret rule"));
     }
 }
 
@@ -152,8 +177,28 @@ internal static class Checks
             429, b => Limited(b) && b.GetProperty("readiness").GetProperty("search").GetString() == "starting", LimitedHeaders);
         failures += await ExpectProblem(client, "ToProblemResult: code, Retry-After, header, enricher", Get("/orders/limited/returned"),
             429, Limited, LimitedHeaders);
+        failures += await ExpectProblem(client, "HandleUnexpectedExceptions: generic 500, no message", Get("/orders/fault"),
+            500, b => Generic(b, "Internal Server Error"));
+        failures += await ExpectProblem(client, "MapException<ApplicationException>(400): generic 400, no message", Get("/orders/rejected"),
+            400, b => Generic(b, "Bad Request"));
         return failures;
     }
+
+    /// <summary>Checks the observer saw the unexpected and the mapped exception, each once.</summary>
+    public static int Observed(FailureLog log)
+    {
+        var lines = log.Lines.ToArray();
+        var passed = lines.Count(l => l == "UnexpectedException /orders/fault 500") == 1
+                     && lines.Count(l => l == "MappedException /orders/rejected 400") == 1
+                     && lines.Contains("ResultFailure /orders/limited/returned 429");
+        return Report("IResultFailureObserver: every answered failure", passed, string.Join(" | ", lines));
+    }
+
+    // The members a Result problem has, minus the validation ones, and nothing taken from the exception.
+    private static bool Generic(JsonElement body, string title) =>
+        string.Join(",", body.EnumerateObject().Select(p => p.Name)) == "type,title,status,instance,traceId,requestId"
+        && body.GetProperty("title").GetString() == title
+        && !body.GetRawText().Contains("secret", StringComparison.Ordinal);
 
     private static HttpRequestMessage Get(string path) => new(HttpMethod.Get, path);
 

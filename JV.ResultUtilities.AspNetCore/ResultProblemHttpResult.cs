@@ -39,7 +39,8 @@ public sealed class ResultProblemHttpResult : IResult, IContentTypeHttpResult, I
     /// <summary>
     /// Builds the body for the current request, sets the headers the deciding key declares, runs every
     /// <see cref="IResultProblemDetailsEnricher"/>, then writes the body the way <see cref="ProblemHttpResult"/>
-    /// does: status from the body, through <see cref="IProblemDetailsService"/>, JSON as the fallback.
+    /// does: status from the body, through <see cref="IProblemDetailsService"/>, JSON as the fallback. Then every
+    /// <see cref="IResultFailureObserver"/> sees the written body.
     /// </summary>
     public async Task ExecuteAsync(HttpContext httpContext)
     {
@@ -48,11 +49,12 @@ public sealed class ResultProblemHttpResult : IResult, IContentTypeHttpResult, I
         var services = httpContext.RequestServices;
         var problem = services.GetRequiredService<IResultProblemDetailsFactory>().Create(httpContext, Failure);
         var options = services.GetRequiredService<IOptions<ResultProblemDetailsOptions>>().Value;
-        await ResultProblemResponse.ApplyAsync(
-            ResultProblemResponse.Describe(httpContext, options, Failure, exception: null, problem), httpContext.RequestAborted);
+        var answered = ResultProblemResponse.Describe(httpContext, options, Failure, exception: null, problem);
+        await ResultProblemResponse.ApplyAsync(answered, httpContext.RequestAborted);
         ResultProblemTraceId.WriteHeader(httpContext, problem, options.TraceIdResponseHeader);
 
         await TypedResults.Problem(problem).ExecuteAsync(httpContext);
+        await ResultProblemResponse.NotifyAsync(answered, httpContext.RequestAborted);
     }
 
     /// <summary>

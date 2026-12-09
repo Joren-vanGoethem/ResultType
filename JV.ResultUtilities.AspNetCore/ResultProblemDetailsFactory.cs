@@ -105,17 +105,8 @@ public sealed class ResultProblemDetailsFactory : IResultProblemDetailsFactory
         var statusCode = statusOverride ?? opts.SelectStatus(messages);
         var translated = messages.Select(m => ResultMessageText.TranslateOrKey(_translator, m)).ToArray();
 
-        var problem = new ProblemDetails
-        {
-            Status = statusCode,
-            Type = StatusCodeTypeUris.GetValueOrDefault(statusCode, "about:blank"),
-            Title = ReasonPhrases.GetReasonPhrase(statusCode),
-            Detail = string.Join(opts.MessageSeparator, translated),
-            Instance = $"{httpContext.Request.Method} {httpContext.Request.Path}",
-        };
-
-        ResultProblemTraceId.Stamp(httpContext, problem, opts.TraceIdFormat);
-        problem.Extensions["requestId"] = httpContext.TraceIdentifier;
+        var problem = CreateGenericProblem(httpContext, statusCode, opts);
+        problem.Detail = string.Join(opts.MessageSeparator, translated);
 
         var code = opts.SelectMessage(messages, statusCode)?.GetProblemCode();
         if (code != null)
@@ -132,6 +123,26 @@ public sealed class ResultProblemDetailsFactory : IResultProblemDetailsFactory
             httpContext.Request.Method, httpContext.Request.Path, statusCode,
             messages.Select(m => m.TranslationKey).ToArray());
 
+        return problem;
+    }
+
+    /// <summary>
+    /// The members every problem body of this package has, and the whole body for an exception the handler answers
+    /// without a Result failure: <c>type</c>, <c>title</c>, <c>status</c>, <c>instance</c>, <c>traceId</c> and
+    /// <c>requestId</c>. Nothing in it comes from an exception.
+    /// </summary>
+    internal static ProblemDetails CreateGenericProblem(HttpContext httpContext, int statusCode, ResultProblemDetailsOptions opts)
+    {
+        var problem = new ProblemDetails
+        {
+            Status = statusCode,
+            Type = StatusCodeTypeUris.GetValueOrDefault(statusCode, "about:blank"),
+            Title = ReasonPhrases.GetReasonPhrase(statusCode),
+            Instance = $"{httpContext.Request.Method} {httpContext.Request.Path}",
+        };
+
+        ResultProblemTraceId.Stamp(httpContext, problem, opts.TraceIdFormat);
+        problem.Extensions["requestId"] = httpContext.TraceIdentifier;
         return problem;
     }
 

@@ -12,10 +12,10 @@ using Microsoft.Extensions.Logging;
 
 namespace AspNetCoreTests;
 
-/// <summary>Records the level and category of every log entry.</summary>
+/// <summary>Records the level, category and exception of every log entry.</summary>
 internal sealed class LevelRecordingLoggerProvider : ILoggerProvider
 {
-    public ConcurrentQueue<(LogLevel Level, string Category, string Message)> Entries { get; } = new();
+    public ConcurrentQueue<(LogLevel Level, string Category, string Message, Exception? Exception)> Entries { get; } = new();
 
     public ILogger CreateLogger(string categoryName) => new LevelLogger(categoryName, Entries);
 
@@ -23,14 +23,14 @@ internal sealed class LevelRecordingLoggerProvider : ILoggerProvider
     {
     }
 
-    private sealed class LevelLogger(string category, ConcurrentQueue<(LogLevel, string, string)> entries) : ILogger
+    private sealed class LevelLogger(string category, ConcurrentQueue<(LogLevel, string, string, Exception?)> entries) : ILogger
     {
         public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
         public bool IsEnabled(LogLevel logLevel) => true;
 
         public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
             Func<TState, Exception?, string> formatter)
-            => entries.Enqueue((logLevel, category, formatter(state, exception)));
+            => entries.Enqueue((logLevel, category, formatter(state, exception), exception));
     }
 }
 

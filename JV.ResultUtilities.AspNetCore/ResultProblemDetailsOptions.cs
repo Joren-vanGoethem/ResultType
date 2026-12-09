@@ -11,12 +11,15 @@ using ValidationMessage = JV.ResultUtilities.ValidationMessage.ValidationMessage
 /// <summary>
 /// Configures how <see cref="ResultExceptionHandler"/> turns a <c>ResultException</c> into a ProblemDetails
 /// response. All defaults produce the historical body (400, <c>detail</c> joined with "; ") plus the
-/// structured <c>errors</c> and <c>validation</c> extensions.
+/// structured <c>errors</c> and <c>validation</c> extensions. <see cref="MapException{TException}"/> and
+/// <see cref="HandleUnexpectedExceptions"/> let the handler answer other exceptions too; by default it leaves
+/// them to the framework.
 /// </summary>
 public sealed class ResultProblemDetailsOptions
 {
     private readonly Dictionary<string, int> _statusByKey = new(StringComparer.Ordinal);
     private readonly List<string> _precedence = [];
+    private readonly Dictionary<Type, int> _statusByException = [];
 
     /// <summary>Status for a message whose key declares none. Default 400.</summary>
     public int DefaultStatusCode { get; set; } = 400;
@@ -74,7 +77,8 @@ public sealed class ResultProblemDetailsOptions
 
     /// <summary>
     /// Level at which a handled <c>ResultException</c> is logged. A validation failure is a client
-    /// error, not a server fault; default <see cref="LogLevel.Information"/>.
+    /// error, not a server fault; default <see cref="LogLevel.Information"/>. A mapped or unexpected exception
+    /// answered with a status below 500 logs at this level too.
     /// </summary>
     public LogLevel ValidationFailureLogLevel { get; set; } = LogLevel.Information;
 
@@ -210,6 +214,64 @@ public sealed class ResultProblemDetailsOptions
         if (StatusSelector != null) return StatusSelector(statuses);
 
         return statuses.Max();
+    }
+
+    /// <summary>
+    /// Answer every exception that is not a <c>ResultException</c> and that no <see cref="MapException{TException}"/>
+    /// lists, instead of returning <c>false</c> and leaving it to the framework's own 500. The answer has
+    /// <see cref="UnexpectedExceptionStatus"/> (a <c>BadHttpRequestException</c> keeps its own status) and the
+    /// generic body: <c>type</c>, <c>title</c>, <c>status</c>, <c>instance</c>, <c>traceId</c> and <c>requestId</c>, as a
+    /// Result problem has them, and never <c>detail</c> or anything else taken from the exception. The exception is
+    /// logged at <see cref="UnexpectedExceptionLogLevel"/> with the trace id and the <c>traceparent</c>, because
+    /// <c>UseExceptionHandler</c> no longer logs an exception a handler answered, and every
+    /// <see cref="IResultFailureObserver"/> sees it. A client that aborted the request is never answered: the middleware
+    /// sets 499 before any handler runs. Default <c>false</c>, the 11.0.0 behaviour.
+    /// </summary>
+    public bool HandleUnexpectedExceptions { get; set; }
+
+    /// <summary>Status for an exception <see cref="HandleUnexpectedExceptions"/> answers. Default 500.</summary>
+    public int UnexpectedExceptionStatus { get; set; } = 500;
+
+    /// <summary>
+    /// Level at which an exception <see cref="HandleUnexpectedExceptions"/> or <see cref="MapException{TException}"/>
+    /// answers with a status of 500 or above is logged, with the exception. Default <see cref="LogLevel.Error"/>.
+    /// </summary>
+    public LogLevel UnexpectedExceptionLogLevel { get; set; } = LogLevel.Error;
+
+    /// <summary>
+    /// Answers a thrown <typeparamref name="TException"/>, or an exception derived from it, with
+    /// <paramref name="statusCode"/> and the generic body <see cref="HandleUnexpectedExceptions"/> describes, which never
+    /// carries the exception message. It works whether or not <see cref="HandleUnexpectedExceptions"/> is on. When
+    /// several mapped types match, the most derived one wins. A <c>ResultException</c> always answers with its keys'
+    /// status, and a client abort is never answered, whatever is mapped. Mapping the same type again replaces its status.
+    /// </summary>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="statusCode"/> is outside 100–999, which no response can carry.</exception>
+    public ResultProblemDetailsOptions MapException<TException>(int statusCode)
+        where TException : Exception
+    {
+        if (statusCode is < 100 or > 999)
+            throw new ArgumentOutOfRangeException(nameof(statusCode), statusCode, "An HTTP status code is between 100 and 999.");
+
+        _statusByException[typeof(TException)] = statusCode;
+        return this;
+    }
+
+    /// <summary>
+    /// The status <see cref="MapException{TException}"/> gives <paramref name="exception"/>: that of the most derived
+    /// mapped type it is an instance of. <c>false</c> when no mapped type matches. Exposed for tests and custom handlers.
+    /// </summary>
+    public bool TryResolveExceptionStatus(Exception exception, out int statusCode)
+    {
+        ArgumentNullException.ThrowIfNull(exception);
+        // Walking up from the runtime type meets the most derived mapped type first.
+        for (var type = exception.GetType(); type != null; type = type.BaseType)
+        {
+            if (_statusByException.TryGetValue(type, out statusCode))
+                return true;
+        }
+
+        statusCode = 0;
+        return false;
     }
 
     // The first listed key ranks highest; an unlisted key ranks 0, below every listed one.

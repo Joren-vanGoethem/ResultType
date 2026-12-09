@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using JV.ResultUtilities.Exceptions;
 using Microsoft.AspNetCore.Diagnostics;
 using Microsoft.AspNetCore.Http;
@@ -17,10 +18,17 @@ namespace JV.ResultUtilities.AspNetCore;
 /// <see cref="ResultControllerExtensions.ResultProblem"/>. While that is the package's own
 /// <see cref="ResultProblemDetailsFactory"/>, the rejection is logged under this handler's category.
 /// <para>
-/// It handles <see cref="ResultException"/> only and returns <c>false</c> for everything else, so the
+/// By default it handles <see cref="ResultException"/> only and returns <c>false</c> for everything else, so the
 /// framework's own exception handling (logging, metrics, the developer page, the default 500 problem
-/// body that carries no exception message) stays in charge of genuine faults. Registration order among
-/// handlers therefore does not matter, and no exception message reaches a client through this class.
+/// body that carries no exception message) stays in charge of genuine faults. Two opt-ins widen that. An exception
+/// type listed with <see cref="ResultProblemDetailsOptions.MapException{TException}"/> answers with its mapped status,
+/// and with <see cref="ResultProblemDetailsOptions.HandleUnexpectedExceptions"/> every other exception answers with
+/// <see cref="ResultProblemDetailsOptions.UnexpectedExceptionStatus"/>. Both get the generic body (<c>type</c>,
+/// <c>title</c>, <c>status</c>, <c>instance</c>, <c>traceId</c>, <c>requestId</c>), and the handler logs the
+/// exception itself, with the trace id and the <c>traceparent</c>, because <c>UseExceptionHandler</c> does not log
+/// an exception a handler answered. Enrichers do not run for them; <c>CustomizeProblemDetails</c> does. No exception
+/// message reaches a client through this class. A request the client aborted is never answered: the middleware
+/// sets 499 before any handler runs, and this handler returns <c>false</c> for one too.
 /// </para>
 /// <para>
 /// A <see cref="ResultException"/> always counts as handled, whatever the client accepts. When no
@@ -32,6 +40,8 @@ namespace JV.ResultUtilities.AspNetCore;
 /// <para>
 /// The body carries the exception's <see cref="ResultException.Extensions"/>, and every registered
 /// <see cref="IResultProblemDetailsEnricher"/> runs once before the status and the body are written.
+/// Every <see cref="IResultFailureObserver"/> runs once after the body is written, for each exception this handler
+/// answers.
 /// </para>
 /// </summary>
 public sealed class ResultExceptionHandler(
@@ -47,14 +57,42 @@ public sealed class ResultExceptionHandler(
         Exception exception,
         CancellationToken cancellationToken)
     {
-        if (exception is not ResultException resultException)
+        if (exception is ResultException resultException)
+        {
+            await AnswerFailureAsync(httpContext, resultException, cancellationToken);
+            return true;
+        }
+
+        if (IsClientAbort(httpContext, exception) || SelectAnswer(exception) is not { } selected)
             return false;
 
-        var problem = Build(httpContext, resultException);
-        var failure = Result.Error(resultException.ValidationMessages);
-        await ResultProblemResponse.ApplyAsync(
-            ResultProblemResponse.Describe(httpContext, options.Value, failure, exception, problem), cancellationToken);
+        await AnswerExceptionAsync(httpContext, exception, selected.Status, selected.Kind, cancellationToken);
+        return true;
+    }
 
+    private async ValueTask AnswerFailureAsync(HttpContext httpContext, ResultException exception, CancellationToken cancellationToken)
+    {
+        var problem = Build(httpContext, exception);
+        var failure = Result.Error(exception.ValidationMessages);
+        var answered = ResultProblemResponse.Describe(httpContext, options.Value, failure, exception, problem);
+        await ResultProblemResponse.ApplyAsync(answered, cancellationToken);
+        await WriteAsync(httpContext, exception, problem);
+        await ResultProblemResponse.NotifyAsync(answered, cancellationToken);
+    }
+
+    private async ValueTask AnswerExceptionAsync(
+        HttpContext httpContext, Exception exception, int status, ResultFailureKind kind, CancellationToken cancellationToken)
+    {
+        var opts = options.Value;
+        var problem = ResultProblemDetailsFactory.CreateGenericProblem(httpContext, status, opts);
+        LogException(httpContext, exception, problem, opts);
+        await WriteAsync(httpContext, exception, problem);
+        await ResultProblemResponse.NotifyAsync(
+            new ResultFailureContext(httpContext, kind, failure: null, exception, problem), cancellationToken);
+    }
+
+    private async ValueTask WriteAsync(HttpContext httpContext, Exception exception, ProblemDetails problem)
+    {
         // ExceptionHandlerMiddleware has already set the response to 500, and the ProblemDetails writer
         // copies the response status into an unset ProblemDetails.Status — never the other way round.
         // Setting it here, after the enrichers, is what puts the chosen status on the wire.
@@ -70,7 +108,34 @@ public sealed class ResultExceptionHandler(
             Exception = exception,
             ProblemDetails = problem,
         });
-        return true;
+    }
+
+    // ExceptionHandlerMiddleware answers these with 499 before any handler runs; a direct caller gets the same refusal.
+    private static bool IsClientAbort(HttpContext httpContext, Exception exception) =>
+        exception is OperationCanceledException or IOException && httpContext.RequestAborted.IsCancellationRequested;
+
+    private (int Status, ResultFailureKind Kind)? SelectAnswer(Exception exception)
+    {
+        var opts = options.Value;
+        if (opts.TryResolveExceptionStatus(exception, out var mapped))
+            return (mapped, ResultFailureKind.MappedException);
+
+        if (!opts.HandleUnexpectedExceptions)
+            return null;
+
+        // The framework answers a malformed request with the exception's own 4xx; answering it keeps that status.
+        var status = exception is BadHttpRequestException badRequest ? badRequest.StatusCode : opts.UnexpectedExceptionStatus;
+        return (status, ResultFailureKind.UnexpectedException);
+    }
+
+    private void LogException(HttpContext httpContext, Exception exception, ProblemDetails problem, ResultProblemDetailsOptions opts)
+    {
+        var status = problem.Status ?? opts.UnexpectedExceptionStatus;
+        var level = status >= 500 ? opts.UnexpectedExceptionLogLevel : opts.ValidationFailureLogLevel;
+        logger.Log(level, exception,
+            "Request {Method} {Path} failed with {ExceptionType}, answered with {StatusCode}; traceId {TraceId}, traceparent {TraceParent}, requestId {RequestId}",
+            httpContext.Request.Method, httpContext.Request.Path, exception.GetType().FullName, status,
+            problem.Extensions["traceId"], Activity.Current?.Id, httpContext.TraceIdentifier);
     }
 
     /// <summary>
