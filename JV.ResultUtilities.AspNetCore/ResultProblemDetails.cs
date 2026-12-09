@@ -6,7 +6,11 @@ namespace JV.ResultUtilities.AspNetCore;
 /// One failed validation message as it appears in the <c>validation</c> extension of the problem body.
 /// </summary>
 /// <param name="Key">The stable translation key, e.g. <c>Backtest.NotFound</c>. Branch on this, never on <paramref name="Message"/>.</param>
-/// <param name="Field">The form field the key was declared for (<c>ValidationKeyDefinition.FieldName</c>), or null.</param>
+/// <param name="Field">
+/// The field the message failed on (<c>ValidationMessage.Field</c>: its <c>AtField</c> field, else its key's field
+/// parameter value, else its key's <c>FieldName</c>) in <see cref="ResultProblemDetailsOptions.FieldFormat"/>, or
+/// null. A field parameter the key marks sensitive carries <c>"***"</c>.
+/// </param>
 /// <param name="Message">The translated, human-readable text.</param>
 /// <param name="Parameters">
 /// Raw parameter values keyed by the names declared on the key. A parameter the key marks sensitive carries

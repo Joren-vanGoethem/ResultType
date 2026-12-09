@@ -115,10 +115,10 @@ public sealed class ResultProblemDetailsFactory : IResultProblemDetailsFactory
         problem.Extensions["requestId"] = httpContext.TraceIdentifier;
 
         if (opts.IncludeErrorsExtension)
-            problem.Extensions["errors"] = BuildErrors(messages, translated, opts.UnnamedFieldKey);
+            problem.Extensions["errors"] = BuildErrors(messages, translated, opts);
 
         if (opts.IncludeValidationExtension)
-            problem.Extensions["validation"] = BuildValidation(messages, translated);
+            problem.Extensions["validation"] = BuildValidation(messages, translated, opts);
 
         _logger.Log(opts.ValidationFailureLogLevel,
             "Request {Method} {Path} rejected with {StatusCode}: {ValidationKeys}",
@@ -129,12 +129,12 @@ public sealed class ResultProblemDetailsFactory : IResultProblemDetailsFactory
     }
 
     private static Dictionary<string, string[]> BuildErrors(
-        IReadOnlyList<ValidationMessage> messages, string[] translated, string unnamedKey)
+        IReadOnlyList<ValidationMessage> messages, string[] translated, ResultProblemDetailsOptions opts)
     {
         var grouped = new Dictionary<string, List<string>>(StringComparer.Ordinal);
         for (var i = 0; i < messages.Count; i++)
         {
-            var field = messages[i].KeyDefinition?.FieldName ?? unnamedKey;
+            var field = opts.RenderField(messages[i]) ?? opts.UnnamedFieldKey;
             if (!grouped.TryGetValue(field, out var list))
                 grouped[field] = list = [];
             list.Add(translated[i]);
@@ -144,7 +144,7 @@ public sealed class ResultProblemDetailsFactory : IResultProblemDetailsFactory
     }
 
     private static ValidationProblemEntry[] BuildValidation(
-        IReadOnlyList<ValidationMessage> messages, string[] translated)
+        IReadOnlyList<ValidationMessage> messages, string[] translated, ResultProblemDetailsOptions opts)
     {
         var entries = new ValidationProblemEntry[messages.Count];
         for (var i = 0; i < messages.Count; i++)
@@ -152,7 +152,7 @@ public sealed class ResultProblemDetailsFactory : IResultProblemDetailsFactory
             var m = messages[i];
             entries[i] = new ValidationProblemEntry(
                 m.TranslationKey,
-                m.KeyDefinition?.FieldName,
+                opts.RenderField(m),
                 translated[i],
                 m.RedactedNamedParameters);
         }

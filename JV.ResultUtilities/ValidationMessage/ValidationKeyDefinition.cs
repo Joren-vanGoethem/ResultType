@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Linq;
+using JV.ResultUtilities.Extensions;
 
 namespace JV.ResultUtilities.ValidationMessage
 {
@@ -66,15 +67,66 @@ namespace JV.ResultUtilities.ValidationMessage
         /// <exception cref="ArgumentException">The key declares no parameter named <paramref name="name"/>.</exception>
         public ValidationKeyDefinition WithSensitiveParameter(string name)
         {
+            EnsureDeclaresParameter(name, "marking it sensitive");
+
+            var parameters = Parameters.Select(p => p.Name == name ? p.AsSensitive() : p);
+            return new ValidationKeyDefinition(Key, TranslationKey, parameters, FieldName, Metadata, _allParametersSensitive);
+        }
+
+        /// <summary>
+        /// Returns a copy of this key whose parameter <paramref name="name"/> holds the field a message failed on,
+        /// e.g. <c>tags[2]</c> or <c>/steps/3/target</c>, known only when the message is created. A message's
+        /// <see cref="ValidationMessage.Field"/> then reads that value, ahead of <see cref="FieldName"/>. Stored in
+        /// <see cref="Metadata"/> under <see cref="ValidationKeyMetadata.FieldParameter"/>, so later
+        /// <c>With…</c> calls keep it; calling it again replaces the earlier name. Call it after the
+        /// <c>With…Parameter</c> builder that declares the parameter.
+        /// </summary>
+        /// <exception cref="ArgumentException">The key declares no parameter named <paramref name="name"/>.</exception>
+        public ValidationKeyDefinition WithFieldParameter(string name)
+        {
+            EnsureDeclaresParameter(name, "marking it as the field");
+
+            return WithMetadata(ValidationKeyMetadata.FieldParameter, name);
+        }
+
+        /// <summary>
+        /// The name <see cref="WithFieldParameter"/> stored, or null when the key reads its field from
+        /// <see cref="FieldName"/> only.
+        /// </summary>
+        public string? FieldParameter =>
+            TryGetMetadata<string>(ValidationKeyMetadata.FieldParameter, out var name) ? name : null;
+
+        /// <summary>
+        /// The position of <see cref="FieldParameter"/> in <see cref="Parameters"/>, or -1 when the key names none,
+        /// or names an undeclared one through <see cref="WithMetadata"/>.
+        /// </summary>
+        internal int FieldParameterIndex
+        {
+            get
+            {
+                var name = FieldParameter;
+                for (var i = 0; name != null && i < Parameters.Count; i++)
+                {
+                    if (Parameters[i].Name == name)
+                        return i;
+                }
+
+                return -1;
+            }
+        }
+
+        /// <summary>
+        /// Throws unless this key declares a parameter <paramref name="name"/>: the check every builder that
+        /// refers to a parameter by name shares. <paramref name="action"/> completes "Declare the parameter before …".
+        /// </summary>
+        private void EnsureDeclaresParameter(string name, string action)
+        {
             if (string.IsNullOrWhiteSpace(name))
                 throw new ArgumentException($"'{nameof(name)}' cannot be null or whitespace.", nameof(name));
             if (Parameters.All(p => p.Name != name))
                 throw new ArgumentException(
-                    $"Key '{Key}' declares no parameter named '{name}'. Declare the parameter before marking it sensitive.",
+                    $"Key '{Key}' declares no parameter named '{name}'. Declare the parameter before {action}.",
                     nameof(name));
-
-            var parameters = Parameters.Select(p => p.Name == name ? p.AsSensitive() : p);
-            return new ValidationKeyDefinition(Key, TranslationKey, parameters, FieldName, Metadata, _allParametersSensitive);
         }
 
         /// <summary>

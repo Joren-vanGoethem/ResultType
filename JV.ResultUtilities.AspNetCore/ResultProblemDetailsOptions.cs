@@ -24,8 +24,9 @@ public sealed class ResultProblemDetailsOptions
     /// <summary>
     /// Emit <c>errors</c>: a field-name → messages dictionary in the same shape ASP.NET Core's own
     /// <c>ValidationProblemDetails</c> uses, so a client handles model-binding failures and domain
-    /// failures with one code path. Messages whose key has no <c>FieldName</c> go under
-    /// <see cref="UnnamedFieldKey"/>. Default true.
+    /// failures with one code path. Each message goes under its <c>ValidationMessage.Field</c> (its
+    /// <c>AtField</c> field, else its key's field parameter value, else its key's <c>FieldName</c>), rendered by
+    /// <see cref="FieldFormat"/>; a message with none goes under <see cref="UnnamedFieldKey"/>. Default true.
     /// </summary>
     public bool IncludeErrorsExtension { get; set; } = true;
 
@@ -38,6 +39,35 @@ public sealed class ResultProblemDetailsOptions
 
     /// <summary>Key used in <c>errors</c> for messages without a field name. Default "" (ASP.NET's convention).</summary>
     public string UnnamedFieldKey { get; set; } = string.Empty;
+
+    /// <summary>
+    /// How a message's field appears in the <c>errors</c> keys and in <c>validation[].field</c>:
+    /// <see cref="ResultFieldFormat.Name"/>, as the message carries it, or <see cref="ResultFieldFormat.JsonPointer"/>,
+    /// as an RFC 6901 pointer (<c>tags[2]</c> → <c>/tags/2</c>). A field parameter the key marks sensitive shows
+    /// as <c>"***"</c> in either format. Default <see cref="ResultFieldFormat.Name"/>, the 11.0.0 body.
+    /// </summary>
+    public ResultFieldFormat FieldFormat { get; set; } = ResultFieldFormat.Name;
+
+    /// <summary>
+    /// The field the problem body shows for <paramref name="message"/>: its <c>RedactedField</c> in
+    /// <see cref="FieldFormat"/>, or null when the message names no field. Exposed for tests and custom handlers.
+    /// </summary>
+    public string? RenderField(ValidationMessage message)
+    {
+        ArgumentNullException.ThrowIfNull(message);
+        var field = message.RedactedField;
+        if (field == null)
+            return null;
+
+        return FieldFormat switch
+        {
+            ResultFieldFormat.Name => field,
+            // "***" stands for a redacted value, not for a path, so it is not turned into "/***".
+            ResultFieldFormat.JsonPointer when field == ValidationParameter.RedactedValue && field != message.Field => field,
+            ResultFieldFormat.JsonPointer => FieldPath.ToJsonPointer(field),
+            _ => throw new ArgumentOutOfRangeException(nameof(FieldFormat), FieldFormat, "Unknown ResultFieldFormat."),
+        };
+    }
 
     /// <summary>Separator between translated messages in <c>detail</c>. Default "; ".</summary>
     public string MessageSeparator { get; set; } = "; ";

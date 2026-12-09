@@ -19,6 +19,12 @@ namespace JV.ResultUtilities.Extensions
         /// Written by <c>WithHttpStatusPriority</c>.
         /// </summary>
         public const string HttpStatusPriority = "http.status.priority";
+
+        /// <summary>
+        /// Stores the <see cref="string"/> name of the parameter whose value is the field a message failed on,
+        /// e.g. <c>tags[2]</c>. Written by <c>WithFieldParameter</c>; read by <c>ValidationMessage.Field</c>.
+        /// </summary>
+        public const string FieldParameter = "field.parameter";
     }
 
     /// <summary>

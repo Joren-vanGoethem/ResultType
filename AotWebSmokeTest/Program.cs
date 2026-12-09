@@ -60,6 +60,9 @@ internal static class OrderKeys
 
     public static readonly ValidationKeyDefinition InState = ValidationKeyDefinition.Create("Order.InState",
         new ValidationParameter("State", ParameterType.Enum));
+
+    public static readonly ValidationKeyDefinition LineInvalid = ValidationKeyDefinition.Create("Order.LineInvalid",
+        new ValidationParameter("Path", ParameterType.String)).WithFieldParameter("Path");
 }
 
 internal sealed class CreateOrderValidator : AbstractValidator<CreateOrder>
@@ -92,6 +95,10 @@ internal static class Orders
         app.MapGet("/orders/priority", () => Result.Error(OrderKeys.InState, Priority.High).ToProblemResult());
         app.MapGet("/orders/{id:guid}/gone", (Guid id, HttpContext context, IResultProblemDetailsFactory factory) =>
             TypedResults.Problem(factory.Create(context, Result.Error(OrderKeys.NotFound, id), statusCode: 410)));
+        app.MapGet("/orders/lines", () => Result.Create([
+            ValidationMessage.Create(OrderKeys.LineInvalid, "lines[0]"),
+            ValidationMessage.Create(OrderKeys.LineInvalid, "lines[3]").AtField("lines[3].sku"),
+        ]).ToProblemResult());
     }
 }
 
@@ -113,6 +120,8 @@ internal static class Checks
         failures += await ExpectStatus(client, "ToProblemResult: enum in no JSON context answers 500", Get("/orders/priority"), 500);
         failures += await ExpectProblem(client, "IResultProblemDetailsFactory: status override 410", Get($"/orders/{Guid.Empty}/gone"),
             410, b => Keys(b) == "Order.NotFound" && b.GetProperty("title").GetString() == "Gone");
+        failures += await ExpectProblem(client, "per-message field: field parameter and AtField", Get("/orders/lines"),
+            400, b => Errors(b) == "lines[0],lines[3].sku" && b.GetProperty("validation")[1].GetProperty("field").GetString() == "lines[3].sku");
         return failures;
     }
 

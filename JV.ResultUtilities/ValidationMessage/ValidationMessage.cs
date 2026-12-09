@@ -44,6 +44,42 @@ namespace JV.ResultUtilities.ValidationMessage
         public IReadOnlyDictionary<string, object?> RedactedNamedParameters { get; }
 
         /// <summary>
+        /// The field this message failed on, or null when nothing names one. The first of these that is set wins:
+        /// the field <see cref="AtField"/> attached to this message; the value of the parameter the key marks with
+        /// <see cref="ValidationKeyDefinition.WithFieldParameter"/>, unless it is empty or whitespace; the key's
+        /// static <see cref="ValidationKeyDefinition.FieldName"/>. The value is kept as given, e.g. <c>tags[2]</c>
+        /// or <c>/steps/3/target</c>; <see cref="FieldPath"/> converts between the two forms. This is what the
+        /// ASP.NET Core problem body groups <c>errors</c> by and puts in <c>validation[].field</c>.
+        /// </summary>
+        public string? Field { get; private set; }
+
+        /// <summary>
+        /// <see cref="Field"/>, or <see cref="ValidationParameter.RedactedValue"/> when it is the value of a field
+        /// parameter the key marks sensitive. A field from <see cref="AtField"/> or
+        /// <see cref="ValidationKeyDefinition.FieldName"/> is never redacted: the code that names it chose to show
+        /// it. This is what the problem body renders.
+        /// </summary>
+        public string? RedactedField { get; private set; }
+
+        /// <summary>
+        /// Returns a copy of this message whose <see cref="Field"/> is <paramref name="field"/>, ahead of the key's
+        /// field parameter and <see cref="ValidationKeyDefinition.FieldName"/>. The message itself does not change;
+        /// the copy keeps its runtime type, key and parameters. Calling it on the copy replaces the field.
+        /// </summary>
+        /// <exception cref="ArgumentException"><paramref name="field"/> is null, empty or whitespace.</exception>
+        public ValidationMessage AtField(string field)
+        {
+            if (string.IsNullOrWhiteSpace(field))
+                throw new ArgumentException($"'{nameof(field)}' cannot be null or whitespace.", nameof(field));
+
+            // A shallow copy is a full copy: every member is immutable, and it keeps a subclass's type and state.
+            var copy = (ValidationMessage)MemberwiseClone();
+            copy.Field = field;
+            copy.RedactedField = field;
+            return copy;
+        }
+
+        /// <summary>
         /// Creates a message from parameters typed as <see cref="object"/>, reading an object's runtime type.
         /// A subclass that passes positional values or null binds to the <c>object?[]</c> overload instead.
         /// </summary>
@@ -86,6 +122,7 @@ namespace JV.ResultUtilities.ValidationMessage
             RawParameters = parameters is object[] arr ? arr : parameters != null ? [parameters] : null;
             NamedParameters = ZipNames(keyDefinition, resolved);
             (RedactedParameters, RedactedNamedParameters) = Redact(keyDefinition, Parameters, NamedParameters);
+            (Field, RedactedField) = ResolveField(keyDefinition, Parameters);
         }
 
         /// <summary>
@@ -117,6 +154,21 @@ namespace JV.ResultUtilities.ValidationMessage
 
             NamedParameters = ZipNames(keyDefinition, rawParameters ?? []);
             (RedactedParameters, RedactedNamedParameters) = Redact(keyDefinition, Parameters, NamedParameters);
+            (Field, RedactedField) = ResolveField(keyDefinition, Parameters);
+        }
+
+        /// <summary>
+        /// The <see cref="Field"/> and <see cref="RedactedField"/> of a new message: the formatted value of the
+        /// key's field parameter when the message has a non-blank one, else the key's static field name.
+        /// </summary>
+        private static (string?, string?) ResolveField(ValidationKeyDefinition keyDefinition, string[] parameters)
+        {
+            var index = keyDefinition.FieldParameterIndex;
+            if (index < 0 || index >= parameters.Length || string.IsNullOrWhiteSpace(parameters[index]))
+                return (keyDefinition.FieldName, keyDefinition.FieldName);
+
+            var value = parameters[index];
+            return (value, keyDefinition.IsSensitiveAt(index) ? ValidationParameter.RedactedValue : value);
         }
 
         private static IReadOnlyDictionary<string, object?> ZipNames(ValidationKeyDefinition keyDefinition, object?[] values)
