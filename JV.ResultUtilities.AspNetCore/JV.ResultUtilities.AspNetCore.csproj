@@ -7,7 +7,7 @@
         <LangVersion>15</LangVersion>
         <Title>JV.ResultUtilities.AspNetCore</Title>
         <Authors>Joren vanGoethem</Authors>
-        <Description>ASP.NET Core bridge for JV.ResultUtilities: a ResultException to RFC 9457 ProblemDetails exception handler with per-key HTTP status, structured errors and translation, plus request validation through AbstractValidator for controllers and minimal APIs, and ToProblemResult() for answering a failed Result without throwing.</Description>
+        <Description>ASP.NET Core bridge for JV.ResultUtilities: a ResultException to RFC 9457 ProblemDetails exception handler with per-key HTTP status, structured errors and translation, plus request validation through AbstractValidator for controllers and minimal APIs, ToProblemResult() and ResultProblem() for answering a failed Result without throwing from minimal APIs and controllers, and a SignalR hub filter that turns a thrown ResultException into a HubException.</Description>
         <RepositoryUrl>https://github.com/Joren-vanGoethem/ResultType</RepositoryUrl>
         <RepositoryType>git</RepositoryType>
         <PackageTags>Result Type;ProblemDetails;AspNetCore;Validation</PackageTags>

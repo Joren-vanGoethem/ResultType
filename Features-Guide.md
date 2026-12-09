@@ -906,6 +906,27 @@ builder.Services.AddResultProblemDetails(options =>
 - Set the header through `TraceIdResponseHeader`, not a middleware: `UseExceptionHandler` clears the
   response headers before the handler runs.
 
+Controllers and SignalR hubs get the same answer without a hand-built body:
+
+```c#
+// Controller: the thrown body, returned
+return result.IsSuccessful ? Ok(result.Value) : this.ResultProblem(result);
+
+// Hubs: a thrown ResultException reaches the client as a HubException with the translated messages
+builder.Services.AddSignalR().AddResultHubFilter();
+```
+
+- `this.ResultProblem(result)` returns an `ObjectResult` with the status and body the exception handler
+  writes for the same failure. `this.ResultProblem(result, statusCode: 409)` overrides the status.
+- Without `AddResultHubFilter()`, the hub client receives SignalR's generic
+  `An unexpected error occurred invoking 'X' on the server.` With it, the message carries the translated
+  text only; `ErrorFormat` adds keys or parameters.
+- Every path builds its body with the registered `IResultProblemDetailsFactory`. Register your own to
+  change the body everywhere at once, or inject it to build a body yourself:
+  `factory.Create(httpContext, result, statusCode: 410)`.
+- A host without translations registers `AddResultProblemDetails<KeyWithParametersResultMessageTranslator>()`,
+  and `detail` reads `User.NotFound (3f2c…)` instead of `User.NotFound`.
+
 See the package README for the full body and options.
 
 ## Async Pipelines

@@ -213,3 +213,129 @@ builder.Services.AddResultProblemDetails(options =>
   after `AddResultProblemDetails` replaces the step.
 - Only bodies this package builds are touched. The framework's own 500 for any other exception keeps
   its `traceparent`.
+
+## Controllers: `ResultProblem`
+
+`this.ResultProblem(result)` answers a failed result from a controller with the body a thrown
+`ResultException` gets, without throwing:
+
+```csharp
+[HttpGet("{id:guid}")]
+public async Task<IActionResult> Get(Guid id, CancellationToken ct)
+{
+    var (result, user) = await service.GetAsync(id, ct);
+    if (result.IsFailure)
+        return this.ResultProblem(result);                    // 404 application/problem+json, nothing thrown
+
+    return Ok(UserResponse.Map(user));
+}
+```
+
+- It returns an `ObjectResult` with the body's status. MVC writes it through its output formatters as
+  `application/problem+json; charset=utf-8`. The body is byte-for-byte the one the exception handler
+  writes for the same failure on the same path, including `traceId` and `requestId`.
+- Like ASP.NET Core's own `ControllerBase.Problem()`, it runs `CustomizeProblemDetails` when it is created,
+  with no exception in `ProblemDetailsContext.Exception`. `TraceIdResponseHeader` is written when the
+  result executes.
+- `this.ResultProblem(result, statusCode: 409)` answers with that status instead of the one the keys
+  select; `type` and `title` follow it.
+- A client whose `Accept` header excludes JSON (`Accept: text/html`) still gets the JSON body, as with
+  `ToProblemResult()`. With `MvcOptions.ReturnHttpNotAcceptable = true`, MVC answers it with 406 instead.
+- It throws `InvalidOperationException` for a successful result. `this.` is required: C# finds extension
+  methods only on an explicit receiver.
+
+## SignalR hubs: `ResultHubFilter`
+
+A hub method that throws a `ResultException` reaches the client as SignalR's generic
+`An unexpected error occurred invoking 'Cancel' on the server.` `AddResultHubFilter()` installs
+`ResultHubFilter`, which turns it into a `HubException` with the translated messages:
+
+```csharp
+builder.Services.AddResultProblemDetails<ResxResultMessageTranslator>();
+builder.Services.AddSignalR().AddResultHubFilter();
+
+public sealed class OrdersHub(IOrderService orders) : Hub
+{
+    public async Task Cancel(Guid id)
+    {
+        var result = await orders.CancelAsync(id);
+        result.ThrowIfFailure();   // the client gets a HubException
+    }
+}
+```
+
+The client sees the message with SignalR's prefix:
+
+```text
+An unexpected error occurred invoking 'Cancel' on the server. HubException: Order 3f2c… is already shipped.
+```
+
+- The message is the translated messages joined with `MessageSeparator`, the same text as `detail` in the
+  problem body. It uses the `IResultMessageTranslator` you register; without one it falls back to
+  `KeyResultMessageTranslator`.
+- `ErrorFormat` adds keys or parameters. The default, `ResultHubErrorFormat.Message`, sends the
+  translated text only, so no raw parameter value reaches the client unless your translation puts it
+  there:
+
+  ```csharp
+  builder.Services.AddSignalR().AddResultHubFilter(options =>
+      options.ErrorFormat = ResultHubErrorFormat.KeyAndMessage);   // "Order.Shipped: Order 3f2c… is already shipped."
+  ```
+
+  `ResultHubErrorFormat.KeyWithParametersAndMessage` sends `Order.Shipped (3f2c…): Order 3f2c… is already shipped.`
+  A message whose translation is its key contributes the key part only.
+- Other exceptions pass through and keep SignalR's generic message. The filter covers hub method
+  invocations; a `ResultException` from `OnConnectedAsync` or from a streaming method's enumeration is
+  left to SignalR.
+- Calling `AddResultHubFilter()` more than once installs the filter once and applies every `configure`.
+
+## Your own body: `IResultProblemDetailsFactory`
+
+The exception handler, `ToProblemResult()`, `WithResultValidation()` and `ResultProblem` all build their
+body with the registered `IResultProblemDetailsFactory`. `AddResultProblemDetails` registers
+`ResultProblemDetailsFactory` for it. Inject the interface to build the body for any failure, with an
+optional status:
+
+```csharp
+app.MapGet("/orders/{id:guid}", (Guid id, HttpContext context, IResultProblemDetailsFactory factory) =>
+    TypedResults.Problem(factory.Create(context, Result.Error(OrderKeys.NotFound, id), statusCode: 410)));
+```
+
+Register your own implementation, before or after `AddResultProblemDetails`, to change the body on every
+path at once. Decorate the package's factory to keep its body:
+
+```csharp
+public sealed class EnvironmentProblemDetailsFactory(ResultProblemDetailsFactory inner, IHostEnvironment environment)
+    : IResultProblemDetailsFactory
+{
+    public ProblemDetails Create(HttpContext httpContext, ResultType failure, int? statusCode = null)
+    {
+        var problem = inner.Create(httpContext, failure, statusCode);
+        problem.Extensions["environment"] = environment.EnvironmentName;
+        return problem;
+    }
+}
+
+builder.Services.AddResultProblemDetails();
+builder.Services.AddSingleton<IResultProblemDetailsFactory, EnvironmentProblemDetailsFactory>();
+```
+
+- While the package's own factory is registered, the exception handler logs the rejection under
+  `ResultExceptionHandler`, as before. A replacement does its own logging.
+- `factory.Create(httpContext, result.ValidationMessages)` on `ResultProblemDetailsFactory` and
+  `ResultExceptionHandler.Build` keep working. `Build` now goes through the registered interface too.
+- `IResultProblemDetailsFactory` and `ToProblemResult()` work under Native AOT; `AotWebSmokeTest` checks a
+  status override. `ResultProblem` needs MVC, which does not support Native AOT.
+
+## Hosts without translations: `KeyWithParametersResultMessageTranslator`
+
+The fallback translator sends the key alone, so `detail` loses the parameters. Register
+`KeyWithParametersResultMessageTranslator` to send the key with its parameters instead:
+
+```csharp
+builder.Services.AddResultProblemDetails<KeyWithParametersResultMessageTranslator>();
+// detail: "User.NotFound (3f2c…)"; a key without parameters stays "User.NameRequired"
+```
+
+Parameters are `message.Parameters`, formatted with the invariant culture. Every parameter value then
+reaches the client in `detail`, `errors` and the hub message, as it already does in `validation`.
