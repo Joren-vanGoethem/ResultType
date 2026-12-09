@@ -19,6 +19,12 @@ namespace JV.ResultUtilities.AspNetCore;
 /// body that carries no exception message) stays in charge of genuine faults. Registration order among
 /// handlers therefore does not matter, and no exception message reaches a client through this class.
 /// </para>
+/// <para>
+/// A <see cref="ResultException"/> always counts as handled, whatever the client accepts. When no
+/// <see cref="IProblemDetailsWriter"/> accepts the request, for example <c>Accept: text/html</c>, the
+/// response carries the key's status and an empty body rather than JSON the client did not ask for.
+/// Register an <see cref="IProblemDetailsWriter"/> that accepts the media type to give those clients a body.
+/// </para>
 /// </summary>
 public sealed class ResultExceptionHandler(
     IProblemDetailsService problemDetailsService,
@@ -43,12 +49,16 @@ public sealed class ResultExceptionHandler(
         // Setting it here is what puts the chosen status on the wire.
         httpContext.Response.StatusCode = problem.Status!.Value;
 
-        return await problemDetailsService.TryWriteAsync(new ProblemDetailsContext
+        // The status is the answer and the body is for clients that accept it. When no writer accepts the
+        // request (Accept: text/html), the response keeps the status and no body. Returning false here
+        // would make ExceptionHandlerMiddleware log the failure at Error and turn a 404 into a 500.
+        await problemDetailsService.TryWriteAsync(new ProblemDetailsContext
         {
             HttpContext = httpContext,
             Exception = exception,
             ProblemDetails = problem,
         });
+        return true;
     }
 
     /// <summary>

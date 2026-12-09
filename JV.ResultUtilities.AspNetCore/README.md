@@ -52,6 +52,12 @@ The body:
 - The handler answers **only** `ResultException`. Anything else returns `false` and the framework's
   default handling logs it and writes a 500 with no exception message — so this package never leaks
   one.
+- A `ResultException` is always handled, whatever the client accepts, so it never reaches an
+  `ExceptionHandlingPath` such as `UseExceptionHandler("/Error")`. A client whose `Accept` header
+  excludes JSON (a browser sends `Accept: text/html`) gets the key's status and an empty body with no
+  `Content-Type`: no JSON it did not ask for, no 500, and no Error log from the exception middleware. To
+  give such clients a body, register an `IProblemDetailsWriter` whose `CanWrite` accepts their media
+  type: `services.AddSingleton<IProblemDetailsWriter, HtmlProblemDetailsWriter>()`.
 - Status per message: `WithHttpStatusCode` (or the int `WithHttpStatus`) on the key, else `options.MapStatus`, else `DefaultStatusCode`
   (400). Several messages: all equal → that status; otherwise any 5xx → the highest, else the default.
 - Validation failures are logged at `Information` (configurable). They are client errors.
@@ -134,9 +140,8 @@ The new paths differ from the thrown path in three ways:
   `CustomizeProblemDetails` still runs.
 - **`Accept` headers that exclude JSON.** When no problem-details writer accepts the request (for
   example `Accept: text/html`), `ToProblemResult()` and `WithResultValidation()` still write the JSON body
-  with its status, as `TypedResults.Problem` does. `ResultExceptionHandler` declines instead. The
-  framework then answers with the key's status and an empty body, or, when that status is 404, throws an
-  `InvalidOperationException` because `ExceptionHandlerOptions.AllowStatusCode404Response` is false.
+  with its status, as `TypedResults.Problem` does. `ResultExceptionHandler` answers with the key's status
+  and an empty body instead.
 
 Validators and registration:
 

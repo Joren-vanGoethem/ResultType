@@ -859,6 +859,9 @@ In a trimmed or Native AOT app, register each validator with `AddResultValidator
   (field → messages, ASP.NET's own shape) and `validation` (key, field, message, named parameters).
 - Only `ResultException` is handled; other exceptions stay with the framework's default handling, so no
   exception message ever leaks through this package.
+- A client that does not accept JSON, such as a browser sending `Accept: text/html`, gets the key's
+  status (400, 404, …) with an empty body, and nothing is logged as an unhandled error. Register an
+  `IProblemDetailsWriter` for its media type to send it a body.
 - `IResultMessageTranslator` is the one interface you implement to translate keys.
 
 Minimal API endpoints get the same validation and the same body without an exception:
@@ -882,7 +885,7 @@ users.MapGet("/{id:guid}", async (Guid id, IUserService service, CancellationTok
 - The exception handler, the endpoint filter and `ToProblemResult()` all build the body in
   `ResultProblemDetailsFactory`, so a client that accepts JSON gets the same body from all three. The new
   paths log under the factory's category, pass no exception to `CustomizeProblemDetails`, and write JSON
-  even when `Accept` excludes it.
+  even when `Accept` excludes it, where the exception handler writes no body.
 - Under Native AOT, add enum parameter types to the app's `JsonSerializerContext`; the package's own
   context covers the other parameter types.
 

@@ -18,8 +18,8 @@ namespace JV.ResultUtilities.AspNetCore;
 /// Three things differ from the thrown path: the rejection is logged under the
 /// <see cref="ResultProblemDetailsFactory"/> category, <see cref="ProblemDetailsContext.Exception"/> is
 /// <c>null</c> for <c>CustomizeProblemDetails</c> and problem-details writers, and when no writer accepts
-/// the request's <c>Accept</c> header the body is still written as JSON, where the exception handler
-/// declines and leaves the framework's 500 answer.
+/// the request's <c>Accept</c> header the body is still written as JSON, as <see cref="ProblemHttpResult"/>
+/// does, where the exception handler answers with the status and an empty body.
 /// </para>
 /// </summary>
 public sealed class ResultProblemHttpResult : IResult, IContentTypeHttpResult, IEndpointMetadataProvider
