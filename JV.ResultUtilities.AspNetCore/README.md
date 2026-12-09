@@ -8,13 +8,15 @@ request validation through `AbstractValidator<T>`.
 ```csharp
 // Program.cs
 builder.Services.AddControllers();
-builder.Services.AddResultProblemDetails<ResxResultMessageTranslator>(options =>
+builder.Services.AddLocalization();   // IStringLocalizer<Messages> over Messages.resx, Messages.nl.resx, …
+builder.Services.AddResultProblemDetails<StringLocalizerResultMessageTranslator<Messages>>(options =>
 {
     options.MapStatus(ValidationKeys.Legacy.Locked, 423);   // for keys you do not own
 });
 builder.Services.AddResultValidation(typeof(Program).Assembly);
 
 var app = builder.Build();
+app.UseRequestLocalization("en", "nl");   // before UseExceptionHandler, or detail is in the default culture
 app.UseExceptionHandler();
 app.MapControllers();
 ```
@@ -65,8 +67,9 @@ The body:
   `WithHttpStatusPriority`, then the highest status. See [Choosing the status](#choosing-the-status).
 - Validation failures are logged at `Information` (configurable). They are client errors.
 
-`IResultMessageTranslator` is the one seam you implement: `string Translate(ValidationMessage)`. The
-fallback returns the key. `message.Parameters` is formatted with the invariant culture (`1.5`, never `1,5`). To show numbers or dates in the reader's language, format the raw values in `message.NamedParameters` with `CultureInfo.CurrentCulture`. `ValidateModelFilter` runs every registered `IValidator` against matching
+`IResultMessageTranslator` is the one seam: `string Translate(ValidationMessage)`. For `.resx` files, register
+the shipped `StringLocalizerResultMessageTranslator<TResource>` (see [Translation](#translation)); for any other
+source, implement the interface. The fallback returns the key. `message.Parameters` is formatted with the invariant culture (`1.5`, never `1,5`). To show numbers or dates in the reader's language, format the raw values in `message.NamedParameters` with `CultureInfo.CurrentCulture`. `ValidateModelFilter` runs every registered `IValidator` against matching
 action arguments before the action and throws the same `ResultException`, so request-shape and
 business-rule failures share one wire shape.
 
@@ -100,7 +103,8 @@ extensions give them the same validation and the same problem body, without thro
   successful result.
 
 ```csharp
-builder.Services.AddResultProblemDetails<ResxResultMessageTranslator>();
+builder.Services.AddLocalization();
+builder.Services.AddResultProblemDetails<StringLocalizerResultMessageTranslator<Messages>>();
 builder.Services.AddResultValidator<CreateUserValidator>();
 
 var app = builder.Build();
@@ -188,7 +192,7 @@ Do not rely on scanning under Native AOT. `AddResultValidation` finds validators
 
 Under Native AOT, the problem body serializes through source-generated JSON metadata. `AddResultProblemDetails` appends the package's own `JsonSerializerContext` to the HTTP JSON options (`ConfigureHttpJsonOptions`). That context covers `errors`, `validation` and these parameter value types: `string`, `bool`, every integer type, `float`, `double`, `decimal`, `Guid`, `DateTime`, `DateTimeOffset`, `DateOnly`, `TimeOnly`, `TimeSpan` and `Uri`. It is appended, so a resolver already in the chain answers first: the reflection resolver on the JIT, or a context the app inserts with `TypeInfoResolverChain.Insert(0, …)`. Two things are left to the app:
 
-- **Enums and other parameter types.** An enum value, a custom type, or a lenient message's surplus value cannot be listed in the package's context. Add the type to the app's own context, `[JsonSerializable(typeof(OrderState))]`, and the enum is written as its number. Without that, writing the body throws `NotSupportedException` and the request answers 500.
+- **Enums and other parameter types.** An enum value, a smart enum (`WithEnumParameter<TEnum>`), a custom type, or a lenient message's surplus value cannot be listed in the package's context. Add the type to the app's own context, `[JsonSerializable(typeof(OrderState))]`, and the enum is written as its number. Without that, writing the body throws `NotSupportedException` and the request answers 500.
 - **Keep the resolver chain.** Insert the app's context into `TypeInfoResolverChain`. Assigning `SerializerOptions.TypeInfoResolver` after `AddResultProblemDetails` replaces the chain and drops the package's context.
 
 ## Trace id
@@ -258,7 +262,8 @@ A hub method that throws a `ResultException` reaches the client as SignalR's gen
 `ResultHubFilter`, which turns it into a `HubException` with the translated messages:
 
 ```csharp
-builder.Services.AddResultProblemDetails<ResxResultMessageTranslator>();
+builder.Services.AddLocalization();
+builder.Services.AddResultProblemDetails<StringLocalizerResultMessageTranslator<Messages>>();   // see Translation
 builder.Services.AddSignalR().AddResultHubFilter();
 
 public sealed class OrdersHub(IOrderService orders) : Hub
@@ -702,3 +707,95 @@ var problem = new ProblemDetails { Status = 409, Type = ResultProblemTypes.For(4
 - 422 is `https://tools.ietf.org/html/rfc4918#section-11.2`, as in the framework. Earlier versions wrote
   `https://tools.ietf.org/html/rfc9110#section-15.5.21`, and `about:blank` for 406–408, 411, 413–417, 421, 426,
   501, 502, 504 and 505.
+
+## Translation
+
+`StringLocalizerResultMessageTranslator<TResource>` translates through `IStringLocalizer<TResource>`. Its
+package, `Microsoft.Extensions.Localization`, is part of the ASP.NET Core shared framework, so you add no
+package reference. The `.resx` files next to the marker type `TResource` hold one entry per
+`TranslationKey` (not `Key`), with `{0}`, `{1}`… for the parameters in declaration order.
+
+```csharp
+builder.Services.AddLocalization();
+builder.Services.AddResultProblemDetails<StringLocalizerResultMessageTranslator<Messages>>();
+builder.Services.Configure<StringLocalizerResultMessageTranslatorOptions>(options =>
+{
+    options.DefaultCulture = new CultureInfo("en");     // when there is no neutral Messages.resx
+    options.FormatParametersInCurrentCulture = true;    // "1,5" for a Dutch reader instead of "1.5"
+    options.PostFormat = (message, text) => $"{text} ({message.KeyDefinition.Key})";
+});
+
+var app = builder.Build();
+app.UseRequestLocalization("en", "nl");
+app.UseExceptionHandler();
+
+// Messages.cs, next to Messages.en.resx and Messages.nl.resx
+public sealed class Messages;
+```
+
+- **Lookup.** The current UI culture, then its parents (`nl-BE`, `nl`, the neutral `Messages.resx`), then
+  `DefaultCulture`, then the translation key.
+- **Parameters.** By default the placeholders get the invariant `message.Parameters` (`1.5`, `2026-12-08`).
+  With `FormatParametersInCurrentCulture`, they get the raw values from `message.NamedParameters`, formatted
+  with `CultureInfo.CurrentCulture`. A message without parameters returns the resource text as written, so a
+  literal `{` needs no escaping there. A placeholder beyond the message's parameters throws
+  `FormatException`.
+- **`PostFormat`** runs on every translation found, after the placeholders are filled. It does not run when
+  no resource exists and the key is returned.
+- **Sensitive parameters** reach the translator with their real value, as with any translator: the text
+  shows a value only where its template has a placeholder for it. `validation[].parameters`, logs and
+  exception text stay redacted; see [Sensitive parameters](#sensitive-parameters).
+- The translator uses no reflection of its own and builds with no trim or AOT warnings. Resources in
+  satellite assemblies resolve under Native AOT.
+
+**Call `UseRequestLocalization` before `UseExceptionHandler`.** The exception handler translates after the
+rest of the pipeline has unwound. A `UseRequestLocalization` placed after it has restored the culture by
+then, so `detail` comes out in the server's default culture (or `DefaultCulture`) whatever the request
+asked for. `ToProblemResult()` and `WithResultValidation()` answer inside the endpoint, so they see the
+request culture either way.
+
+### Translating outside the handler
+
+Health endpoints, hubs and controllers that add a translated hint use the same translator, with the
+handler's rules, through extension methods on `IResultMessageTranslator`:
+
+- `translator.Describe(failure)` joins the translated messages with `"; "`. It equals the `detail` that the
+  handler, `ToProblemResult()`, `WithResultValidation()` and `ResultProblem()` write for the same failure,
+  and the hub filter's default message, because all of them translate through the same helper. Pass
+  `options.MessageSeparator` if you changed it. A problem code, a per-message field or a status override
+  changes other members of the body, not `detail`; an `IResultProblemDetailsEnricher` or a
+  `CustomizeProblemDetails` callback that rewrites `detail` is the one exception.
+- `translator.TryTranslate(message, out var text)` returns `false` when no resource exists, with `text`
+  set to what the handler shows instead: the translation key, or the translator's own fallback.
+- `translator.Translate(key, parameters)` is `Translate(ValidationMessage.Create(key, parameters))`, with
+  the same parameter check.
+
+All three translate the `TranslationKey` and fall back to it when the translator returns an empty string.
+
+```csharp
+app.MapGet("/users/{id:guid}/status", async (Guid id, IUserService users, IResultMessageTranslator translator, CancellationToken ct) =>
+{
+    var result = await users.GetAsync(id, ct);
+    return result.IsSuccessful ? "active" : translator.Describe(result);
+});
+
+public sealed class LockHints(IResultMessageTranslator translator, ILogger<LockHints> logger)
+{
+    public string Hint(ValidationMessage message)
+    {
+        if (!translator.TryTranslate(message, out var text))
+            logger.LogWarning("No translation for {Key}", message.TranslationKey);
+
+        return text;
+    }
+
+    public string Locked() => translator.Translate(ValidationKeys.Legacy.Locked);
+}
+```
+
+`TryTranslate` asks the translator when it implements `ITryResultMessageTranslator`, as the shipped
+translator, `KeyResultMessageTranslator` and `KeyWithParametersResultMessageTranslator` do. The last two
+have no translations, so they always answer `false`; `KeyWithParametersResultMessageTranslator` sets `text`
+to the key with its parameters, sensitive ones as `***`. For any other translator it treats an empty text, or a text
+equal to the translation key, as missing. Implement `ITryResultMessageTranslator` on your own translator when
+it knows whether a resource exists.

@@ -240,6 +240,10 @@ String input to numeric, date and time parameters must use the invariant format,
 `"2026-12-08"`; a culture format such as `"25/12/2026"` makes `Create` throw. See
 [Culture](Features-Guide.md#culture) for how to show localized numbers in a translation.
 
+`WithEnumParameter(name)` accepts any enum value. `WithEnumParameter<TEnum>(name)` accepts instances of
+`TEnum` only, which can also be an enum-like class such as a smart enum; its `ToString()` becomes the text. See
+[Enum-like Parameters](Features-Guide.md#enum-like-parameters).
+
 ### Sensitive Parameters
 
 Mark a parameter sensitive after the builder that declares it, or every parameter at once. The builders

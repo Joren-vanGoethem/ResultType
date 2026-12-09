@@ -5,7 +5,7 @@
 | Package | Purpose |
 |---|---|
 | `JV.ResultUtilities` | The Result type, validation keys and messages, validation pipeline and `AbstractValidator<T>` |
-| `JV.ResultUtilities.AspNetCore` | `ResultException` → RFC 9457 ProblemDetails handler with per-key HTTP status, structured errors, translation seam and request validation filter |
+| `JV.ResultUtilities.AspNetCore` | `ResultException` → RFC 9457 ProblemDetails handler with per-key HTTP status, structured errors, a `.resx` translator and translation helpers, and request validation filter |
 | `JV.ResultUtilities.AspNetCore.OpenApi` | `AddResultProblemDetailsOpenApi()`: documents 4xx/5xx responses of a `Microsoft.AspNetCore.OpenApi` document as `ResultProblemDetails` |
 
 ## Requirements
@@ -48,8 +48,8 @@ validation messages).
   - [Functional Combinators](Features-Guide.md#functional-combinators) (Map, Bind, Match, Ensure, Do)
   - [Merging Results](Features-Guide.md#merging-results)
   - [Collection Operations](Features-Guide.md#collection-operations) (TraverseAll, TraversePartialWithErrors)
-  - [Validation Messages](Features-Guide.md#validation-messages) (Keys, Parameters, FieldName, Metadata, HttpStatusCode, HttpStatusPriority, NamedParameters, Culture, CreateLenient, RawParameters, HasError, sensitive parameters, runtime fields)
+  - [Validation Messages](Features-Guide.md#validation-messages) (Keys, Parameters, FieldName, Metadata, HttpStatusCode, HttpStatusPriority, NamedParameters, Culture, CreateLenient, RawParameters, HasError, sensitive parameters, runtime fields, enum-like parameters)
   - [Validation Pipeline](Features-Guide.md#validation-pipeline) (Sync, Async, ShortCircuit)
   - [Exception Bridging](Features-Guide.md#exception-bridging) (ThrowIfFailure, ToException, Throw, Keys)
-  - [ASP.NET Core package](Features-Guide.md#aspnet-core-jvresultutilitiesaspnetcore) — ProblemDetails handler, per-key HTTP status, request validation, OpenAPI problem responses
+  - [ASP.NET Core package](Features-Guide.md#aspnet-core-jvresultutilitiesaspnetcore) — ProblemDetails handler, per-key HTTP status, request validation, OpenAPI problem responses, `.resx` translation
   - [Async Pipelines](Features-Guide.md#async-pipelines)

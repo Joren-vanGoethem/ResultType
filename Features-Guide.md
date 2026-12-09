@@ -33,6 +33,7 @@ A practical guide to every feature in JV.ResultUtilities, with real-world exampl
   - [Raw Parameters](#raw-parameters)
   - [Sensitive Parameters](#sensitive-parameters)
   - [Problem Codes and Response Headers](#problem-codes-and-response-headers)
+  - [Enum-like Parameters](#enum-like-parameters)
 - [Validation Pipeline](#validation-pipeline)
   - [Sync Rules](#sync-rules)
   - [Async Rules](#async-rules)
@@ -773,6 +774,9 @@ var text = string.Format(CultureInfo.CurrentCulture, template, args);
 
 Before 11.1.0, `Parameters` used the creating thread's `CurrentCulture`, and string input was parsed with it.
 
+The ASP.NET Core package's `StringLocalizerResultMessageTranslator<TResource>` does this for you when you
+set `FormatParametersInCurrentCulture`; by default it fills the placeholders with the invariant `Parameters`.
+
 ### Matching on Keys
 
 `HasError`, `HasErrorWithPrefix` and `MessagesFor` are defined on `ResultType`, so they work on both
@@ -918,6 +922,36 @@ ValidationMessage.Create(RateLimitedKey, 100).ResolveResponseHeaders();
 
 The core never writes a response. The ASP.NET Core package writes the code and the headers of the message
 that decided the status; see [Problem codes, headers, extensions and enrichers](#problem-codes-headers-extensions-and-enrichers).
+
+### Enum-like Parameters
+
+`WithEnumParameter(name)` accepts any `System.Enum` value and nothing else. `WithEnumParameter<TEnum>(name)`
+accepts instances of `TEnum` only: an enum, or an enum-like class such as a smart enum whose `ToString()`
+names the value. The text in `Parameters` is that `ToString()`.
+
+```c#
+var wrongState = ValidationKeyDefinition.Create("order.wrong.state").WithEnumParameter<OrderState>("state");
+
+var text = ValidationMessage.Create(wrongState, OrderState.Shipped).Parameters;   // ["Shipped"]
+ValidationMessage.Create(wrongState, "Shipped");   // throws ArgumentException: a string is not an OrderState
+
+public sealed class OrderState
+{
+    public static readonly OrderState Shipped = new("Shipped");
+    private OrderState(string name) => Name = name;
+    public string Name { get; }
+    public override string ToString() => Name;
+}
+```
+
+A declared type is required on purpose. A rule such as "any value with a meaningful `ToString()`" would also
+accept a record or an anonymous object, and a one-parameter key would then take `new { state = … }` as the
+value itself instead of reading its `state` property. A typed enum parameter also rejects a value of another
+enum type, which the untyped one accepts.
+
+- `WithSensitiveParameter(name)` and `WithSensitiveParameters()` keep the declared type. By hand:
+  `new ValidationParameter("state", typeof(OrderState), null, isSensitive: true)`.
+- `ValidationParameter.EnumType` is not serialized, so a serialized failed result keeps its shape.
 
 ---
 
@@ -1145,8 +1179,10 @@ check.ThrowIfFailure(new Dictionary<string, object?> { ["readiness"] = readiness
 A separate package turns `ThrowIfFailure()` into an HTTP answer:
 
 ```c#
-builder.Services.AddResultProblemDetails<ResxResultMessageTranslator>();  // handler + ProblemDetails
+builder.Services.AddLocalization();                                        // IStringLocalizer<Messages> over .resx
+builder.Services.AddResultProblemDetails<StringLocalizerResultMessageTranslator<Messages>>();  // handler + ProblemDetails
 builder.Services.AddResultValidation(typeof(Program).Assembly);            // AbstractValidator<T> as a filter
+app.UseRequestLocalization("en", "nl");                                    // before UseExceptionHandler
 app.UseExceptionHandler();
 ```
 
@@ -1165,7 +1201,8 @@ In a trimmed or Native AOT app, register each validator with `AddResultValidator
 - A client that does not accept JSON, such as a browser sending `Accept: text/html`, gets the key's
   status (400, 404, …) with an empty body, and nothing is logged as an unhandled error. Register an
   `IProblemDetailsWriter` for its media type to send it a body.
-- `IResultMessageTranslator` is the one interface you implement to translate keys.
+- `IResultMessageTranslator` is the one interface that translates keys. For `.resx` files, register the
+  shipped `StringLocalizerResultMessageTranslator<TResource>`; for another source, implement the interface.
 - A parameter the key marks sensitive ([Sensitive Parameters](#sensitive-parameters)) shows as `***` in
   `validation[].parameters`, in `KeyWithParametersResultMessageTranslator`'s text and in the hub filter's
   key part. The handler's log line carries keys only, and the exception it may log is redacted. A real
@@ -1233,8 +1270,23 @@ builder.Services.AddSignalR().AddResultHubFilter();
   `factory.Create(httpContext, result, statusCode: 410)`.
 - A host without translations registers `AddResultProblemDetails<KeyWithParametersResultMessageTranslator>()`,
   and `detail` reads `User.NotFound (3f2c…)` instead of `User.NotFound`.
+- Call `UseRequestLocalization` before `UseExceptionHandler`. The handler translates after the pipeline
+  has unwound, so a later `UseRequestLocalization` leaves `detail` in the default culture.
+- Code outside the handler (a health endpoint, a hub, a controller hint) translates with the handler's
+  rules through extension methods on `IResultMessageTranslator`: `Describe(failure)` equals the `detail` of
+  every answer path for the same failure, `TryTranslate(message, out var text)` returns `false` when no
+  resource exists, and `Translate(key, parameters)` builds the message for you.
 
-See the package README for the full body and options.
+```c#
+app.MapGet("/users/{id:guid}/status", async (Guid id, IUserService users, IResultMessageTranslator translator, CancellationToken ct) =>
+{
+    var result = await users.GetAsync(id, ct);
+    return result.IsSuccessful ? "active" : translator.Describe(result);   // the handler's detail, as text
+});
+```
+
+See the package README for the full body and options, and its Translation section for the translator's
+lookup order and options.
 
 ### Choosing one status for several messages
 
