@@ -3,21 +3,22 @@ using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.Linq;
 using System.Runtime.CompilerServices;
+using System.Text.Json.Serialization;
 using System.Threading.Tasks;
 using JV.ResultUtilities.ValidationMessage;
 using JV.ResultUtilities.Extensions;
 
 namespace JV.ResultUtilities
 {
-    public class Result<TValue> : ResultType
+    public class Result<TValue> : ResultType<TValue>
     {
-        private readonly TValue _value;
-
         /// <summary>
         /// Gets the value of a successful result.
         /// Throws <see cref="InvalidOperationException"/> if the result is a failure.
+        /// JSON serialization does not call it: a failed result writes <c>Value</c> as <c>default(TValue)</c>.
         /// </summary>
-        public TValue Value
+        [JsonIgnore]
+        public new TValue Value
         {
             get
             {
@@ -34,8 +35,8 @@ namespace JV.ResultUtilities
         internal TValue UnsafeValue => _value;
 
         private Result(TValue value, IEnumerable<ValidationMessage.ValidationMessage> validationMessages)
+            : base(value)
         {
-            _value = value;
             SetValidationMessages(validationMessages);
         }
 

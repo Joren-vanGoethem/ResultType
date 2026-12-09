@@ -5,7 +5,9 @@
         of JV.ResultUtilities.AspNetCore over HTTP: a WithResultValidation() failure, a ToProblemResult() answer,
         an IResultProblemDetailsFactory body with a status override, a thrown ResultException, and a key's problem code,
         Retry-After and declared header with a thrown extension and an enricher. It also generates the OpenAPI document
-        with JV.ResultUtilities.AspNetCore.OpenApi and checks a 404 without a body type references ResultProblemDetails. CI publishes and runs it in the "Native AOT smoke test" step; locally:
+        with JV.ResultUtilities.AspNetCore.OpenApi and checks a 404 without a body type references ResultProblemDetails,
+        and that a successful and a failed Result<T> returned as a plain JSON body serialize. CI publishes and runs it in
+        the "Native AOT smoke test" step; locally:
             dotnet publish AotWebSmokeTest -c Release -r linux-x64
             AotWebSmokeTest/bin/Release/net11.0/linux-x64/publish/AotWebSmokeTest
     -->

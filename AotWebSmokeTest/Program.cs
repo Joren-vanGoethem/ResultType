@@ -154,6 +154,8 @@ internal static class Orders
         app.MapGet("/orders/fault", IResult () => throw new InvalidOperationException("secret connection string"));
         app.MapGet("/orders/rejected", IResult () => throw new ApplicationException("secret rule"));
         app.MapGet("/orders/{id:guid}/archived", (Guid id) => TypedResults.Ok(id)).Produces(404);
+        app.MapGet("/orders/draft", () => TypedResults.Ok(Result.Ok(new CreateOrder("Lamp", 2))));
+        app.MapGet("/orders/draft/failed", () => TypedResults.Ok(Result.Error<CreateOrder>(OrderKeys.NameRequired)));
     }
 }
 
@@ -186,6 +188,10 @@ internal static class Checks
         failures += await ExpectProblem(client, "MapException<ApplicationException>(400): generic 400, no message", Get("/orders/rejected"),
             400, b => Generic(b, "Bad Request"));
         failures += await ExpectOpenApi(client);
+        failures += await ExpectJson(client, "successful Result<T> as a JSON body", Get("/orders/draft"),
+            """{"value":{"name":"Lamp","quantity":2},"isSuccessful":true,"isFailure":false,"validationMessages":[],"keys":[]}""");
+        failures += await ExpectJson(client, "failed Result<T> as a JSON body", Get("/orders/draft/failed"),
+            """{"value":null,"isSuccessful":false,"isFailure":true,"validationMessages":[{"translationKey":"Order.NameRequired",""");
         return failures;
     }
 
@@ -219,6 +225,15 @@ internal static class Checks
         var passed = notFound == "#/components/schemas/ResultProblemDetails"
                      && members == "type,title,status,detail,instance,traceId,requestId,errors,validation,code";
         return Report("AddResultProblemDetailsOpenApi: 404 documents ResultProblemDetails", passed, $"{notFound} {{{members}}}");
+    }
+
+    /// <summary>Expects 200 with a body that starts with <paramref name="expectedStart"/>.</summary>
+    private static async Task<int> ExpectJson(HttpClient client, string label, HttpRequestMessage request, string expectedStart)
+    {
+        using var response = await client.SendAsync(request);
+        var text = await response.Content.ReadAsStringAsync();
+        var passed = response.StatusCode == System.Net.HttpStatusCode.OK && text.StartsWith(expectedStart, StringComparison.Ordinal);
+        return Report(label, passed, $"{(int)response.StatusCode} {text}");
     }
 
     private static HttpRequestMessage Get(string path) => new(HttpMethod.Get, path);
@@ -279,4 +294,5 @@ internal static class Checks
 [JsonSerializable(typeof(CreateOrder))]
 [JsonSerializable(typeof(OrderState))]
 [JsonSerializable(typeof(Readiness))]
+[JsonSerializable(typeof(Result<CreateOrder>))]
 internal sealed partial class AppJson : JsonSerializerContext;
