@@ -31,6 +31,7 @@ A practical guide to every feature in JV.ResultUtilities, with real-world exampl
   - [Lenient Creation](#lenient-creation)
   - [Raw Parameters](#raw-parameters)
   - [Sensitive Parameters](#sensitive-parameters)
+  - [Problem Codes and Response Headers](#problem-codes-and-response-headers)
 - [Validation Pipeline](#validation-pipeline)
   - [Sync Rules](#sync-rules)
   - [Async Rules](#async-rules)
@@ -38,9 +39,11 @@ A practical guide to every feature in JV.ResultUtilities, with real-world exampl
 - [Exception Bridging](#exception-bridging)
   - [Logging a Failure's Keys](#logging-a-failures-keys)
   - [Ending a Method with a Failure](#ending-a-method-with-a-failure)
+  - [Extensions on a Thrown Failure](#extensions-on-a-thrown-failure)
 - [ASP.NET Core (JV.ResultUtilities.AspNetCore)](#aspnet-core-jvresultutilitiesaspnetcore)
   - [Choosing one status for several messages](#choosing-one-status-for-several-messages)
   - [Runtime fields in `errors` and `validation`](#runtime-fields-in-errors-and-validation)
+  - [Problem codes, headers, extensions and enrichers](#problem-codes-headers-extensions-and-enrichers)
 - [Async Pipelines](#async-pipelines)
   - [Passing a cancellation token](#passing-a-cancellation-token)
   - [Performance](#performance)
@@ -648,6 +651,9 @@ var statusLast = ValidationKeyDefinition.Create("user.not.found")
 `ValidationKeyMetadata.HttpStatusCode` is the entry name the typed helpers use, so a value stored by hand
 under it (an `int` or an `HttpStatusCode`) is read back the same way.
 
+A key can declare more of its response than the status: a machine-readable problem code, response headers
+and `Retry-After`. See [Problem Codes and Response Headers](#problem-codes-and-response-headers).
+
 **Use Metadata when:** the meaning of a key (status code, severity, category) should live next to the key
 instead of in a second registry that has to be kept in sync.
 
@@ -821,6 +827,49 @@ failure.ValidationMessages[0].RedactedParameters; // ["***", "3"]
 **Use sensitive parameters when:** a value is useful to the translated message but must not end up in logs.
 In ASP.NET Core the `validation[].parameters` extension redacts it too (see
 [ASP.NET Core](#aspnet-core-jvresultutilitiesaspnetcore)).
+
+### Problem Codes and Response Headers
+
+Status is not the only HTTP fact a key can carry. Three more helpers store well-known metadata next to the
+key, so no second table keyed on the key string is needed:
+
+```c#
+private static readonly ValidationKeyDefinition RateLimitedKey =
+    ValidationKeyDefinition.Create("api.rate.limited")
+    .WithIntParameter("limit")
+    .WithHttpStatusCode((HttpStatusCode)429)
+    .WithRetryAfter(TimeSpan.FromSeconds(30))                        // Retry-After: 30
+    .WithProblemCode("rate_limited")                                 // "code": "rate_limited"
+    .WithResponseHeader("X-RateLimit-Policy", "per-user")            // a fixed value
+    .WithResponseHeader("X-RateLimit-Limit",                         // computed per message
+        m => m.NamedParameters["limit"]?.ToString() ?? "0");
+
+RateLimitedKey.GetProblemCode();                                    // "rate_limited"
+RateLimitedKey.GetRetryAfter();                                     // 00:00:30
+RateLimitedKey.GetResponseHeaders();                                // the two declared headers
+
+ValidationMessage.Create(RateLimitedKey, 100).ResolveResponseHeaders();
+// [X-RateLimit-Policy: per-user, X-RateLimit-Limit: 100, Retry-After: 30]
+```
+
+- `WithProblemCode(code)` stores a stable code a client branches on instead of the translated text. Read it
+  with `TryGetProblemCode` / `GetProblemCode` on the key or on a message.
+- `WithResponseHeader(name, value)` takes a fixed value or a `Func<ValidationMessage, string>`. The delegate
+  stays in process and needs no reflection, so it is safe under Native AOT. It sees the real parameter
+  values, sensitive ones included, so do not echo a sensitive parameter into a header. The name must be an
+  RFC 9110 token and a fixed value cannot contain CR, LF or NUL; both are checked when you declare the
+  header. A computed value is checked when it is rendered. Declaring a name again, in any case, replaces
+  the earlier value in its place.
+- `WithRetryAfter(delay)` sends `Retry-After` in delay-seconds, rounded up to the next whole second
+  (1.2 s → `2`), so a client never retries early. `TimeSpan.Zero` sends `0`; a negative delay throws
+  `ArgumentOutOfRangeException`. It replaces a `Retry-After` declared with `WithResponseHeader`.
+- `message.ResolveResponseHeaders()` renders every declared header for one message, then `Retry-After`.
+- Like the status, the entries survive every later `With…` call, in either order. They live under
+  `ValidationKeyMetadata.ProblemCode`, `ValidationKeyMetadata.ResponseHeaders` and
+  `ValidationKeyMetadata.RetryAfter`.
+
+The core never writes a response. The ASP.NET Core package writes the code and the headers of the message
+that decided the status; see [Problem codes, headers, extensions and enrichers](#problem-codes-headers-extensions-and-enrichers).
 
 ---
 
@@ -1009,6 +1058,37 @@ public int NameLength(string? name, Result failure)
 The C# compiler's reachability and definite-assignment rules ignore `[DoesNotReturn]`. A non-void method that ends with `failure.Throw();` still fails with CS0161, so end it with `throw failure.ToException();`.
 
 Both members take any `ResultType` and require a failed result. A successful result throws `InvalidOperationException`, because it has no messages to throw. `Throw()` throws it too, because a `[DoesNotReturn]` method never returns. To throw only on failure, call `ThrowIfFailure()`.
+
+### Extensions on a Thrown Failure
+
+A `ResultException` can carry extra members for the problem body, such as a readiness report next to a
+503. `ResultException.Extensions` is an `IReadOnlyDictionary<string, object?>`, empty unless you add some:
+
+```c#
+var readiness = await health.CheckAsync(ct);
+check.ThrowIfFailure(new { readiness });                       // body gets "readiness": { … }
+
+throw failure.ToException()
+    .WithExtension("readiness", readiness)
+    .WithExtension("retryable", true);
+
+check.ThrowIfFailure(new Dictionary<string, object?> { ["readiness"] = readiness });
+```
+
+- `ThrowIfFailure(extensions)` works on `Result` and `Result<T>`, and only throws on failure; on success
+  it reads nothing. An anonymous object's properties are read from its static type, which the trimmer
+  keeps, so the call is safe under Native AOT, like `Result.Error(key, new { id })`. A
+  `string`-to-`object` dictionary is copied entry by entry; any other collection or a string throws
+  `ArgumentException`.
+- `WithExtension(name, value)` and `WithExtensions(dictionary)` return a new exception with the same
+  messages and `Message`, and leave the original unchanged. A name added again replaces the earlier value.
+  Call them before you throw: the new exception has no stack trace until it is thrown.
+- `new ResultException(messages, extensions)` builds one directly. The other constructors are unchanged.
+- An extension cannot take a name the problem body writes itself: `type`, `title`, `status`, `detail`,
+  `instance`, `traceId`, `requestId`, `errors`, `validation` or `code`, in any case
+  (`ResultException.ReservedExtensionNames`). Such a name throws `ArgumentException` where the exception
+  is made, so the mistake shows at the throw site and never silently loses a member.
+- Under Native AOT, add each extension value's type to the app's `JsonSerializerContext`.
 
 ---
 
@@ -1201,6 +1281,57 @@ builder.Services.AddResultProblemDetails(options => options.FieldFormat = Result
   converted.
 - A sensitive field parameter shows as `***` in both formats.
 - `options.RenderField(message)` returns the field the body shows for one message.
+
+### Problem codes, headers, extensions and enrichers
+
+The package writes what a key declares ([Problem Codes and Response Headers](#problem-codes-and-response-headers))
+and what a thrown failure carries ([Extensions on a Thrown Failure](#extensions-on-a-thrown-failure)) on
+every answer path: the exception handler, `ToProblemResult()`, `WithResultValidation()` and
+`ResultProblem()`. For `RateLimitedKey` above:
+
+```http
+HTTP/1.1 429 Too Many Requests
+Retry-After: 30
+X-RateLimit-Policy: per-user
+
+{ "status": 429, "code": "rate_limited", …,
+  "validation": [{ "key": "api.rate.limited", "field": null, "message": "…", "parameters": { "limit": 100 }, "code": "rate_limited" }] }
+```
+
+- The top-level `code` and the headers come from the message that decided the status,
+  `options.SelectMessage(messages, status)`: with the default rule, the winner of `StatusPrecedence`, then
+  `WithHttpStatusPriority`, then the highest status. With a custom selector, it is the best-ranked message
+  that answers the chosen status; with an explicit status (`ResultProblem(result, 422)`), the message the
+  keys select. Headers of the other messages are not sent: one response, one deciding message.
+- Each `validation` entry carries its own key's `code`. Both `code` members are left out when the key
+  declares none, so a body without codes is unchanged.
+- The headers are on the empty-body answer to `Accept: text/html` too.
+- The handler copies `ResultException.Extensions` into the body. An extension never replaces a member the
+  factory wrote.
+
+For anything metadata cannot say, register an `IResultProblemDetailsEnricher`:
+
+```c#
+public sealed class TenantEnricher(ITenantContext tenant) : IResultProblemDetailsEnricher
+{
+    public ValueTask EnrichAsync(ResultProblemEnrichmentContext context, CancellationToken cancellationToken)
+    {
+        context.ProblemDetails.Extensions["tenant"] = tenant.Id;
+        return ValueTask.CompletedTask;
+    }
+}
+
+builder.Services.AddResultProblemDetailsEnricher<TenantEnricher>();   // scoped by default
+```
+
+- Every registered enricher runs once per answered failure, in registration order, on the thrown and the
+  returned paths. Enrichers come from `HttpContext.RequestServices`, so a scoped enricher works.
+- The context carries `HttpContext`, `Failure`, `Exception` (the thrown `ResultException`, `null` when the
+  failure was returned), `ProblemDetails` and `SelectedMessage`.
+- An enricher runs after the declared headers are set and before the status and body are written, so it
+  can change the body, the status and the headers.
+- `IResultProblemDetailsFactory.Create` and `ResultExceptionHandler.Build` stay synchronous and only build
+  a body, so enrichers do not run there.
 
 ## Async Pipelines
 

@@ -468,3 +468,90 @@ Result.Create([
   the field as given. `FieldPath.ToJsonPointer` and `FieldPath.ToName` in the core package do the conversion.
 - A field parameter the key also marks sensitive shows as `***` in `errors` and `validation[].field`.
 - Keys with only a static `FieldName` give the same body as before.
+
+## Problem codes, response headers and extensions
+
+A key declares, in the core package, a machine-readable code and the headers a response for it carries. A
+thrown failure carries extra body members:
+
+```csharp
+public static readonly ValidationKeyDefinition RateLimited =
+    ValidationKeyDefinition.Create("Api.RateLimited")
+        .WithHttpStatusCode((HttpStatusCode)429)
+        .WithRetryAfter(TimeSpan.FromSeconds(30))
+        .WithProblemCode("rate_limited")
+        .WithResponseHeader("X-RateLimit-Policy", "per-user");   // or m => …, computed per message
+
+public static readonly ValidationKeyDefinition NotReady =
+    ValidationKeyDefinition.Create("Api.NotReady")
+        .WithHttpStatusCode(HttpStatusCode.ServiceUnavailable).WithProblemCode("not_ready");
+
+Result.Error(RateLimited).ThrowIfFailure();                      // or .ToProblemResult(), this.ResultProblem(…)
+Result.Error(NotReady).ThrowIfFailure(new { readiness });         // or throw failure.ToException().WithExtension("readiness", readiness)
+```
+
+```http
+HTTP/1.1 429 Too Many Requests
+Retry-After: 30
+X-RateLimit-Policy: per-user
+Content-Type: application/problem+json
+
+{ "status": 429, "detail": "…", "code": "rate_limited", "errors": { … },
+  "validation": [{ "key": "Api.RateLimited", "field": null, "message": "…", "parameters": {}, "code": "rate_limited" }] }
+```
+
+```json
+{ "status": 503, "code": "not_ready", "validation": [ … ], "readiness": { "database": "ok", "search": "starting" } }
+```
+
+- The top-level `code` and the headers come from the message that decided the status
+  (`options.SelectMessage(messages, status)`): with the default rule the `StatusPrecedence` winner, then the
+  highest `WithHttpStatusPriority`, then the highest status. A custom `StatusSelector` or
+  `MessageStatusSelector` picks a status; the code then comes from the best-ranked message that answers it.
+  With an explicit status, `ResultProblem(result, statusCode: 422)`, it comes from the message the keys
+  select. The other messages' headers are not sent.
+- Each `validation` entry carries its own key's `code` (`ValidationProblemEntry.Code`). Both members are
+  left out when the key declares none, so a body without codes is byte-for-byte the old one.
+- `Retry-After` is delay-seconds, rounded up. Every path writes the headers: the exception handler (also on
+  the empty-body answer to `Accept: text/html`), `ToProblemResult()`, `WithResultValidation()` and
+  `ResultProblem`. A header set earlier in the pipeline is gone on the thrown path, because
+  `UseExceptionHandler` clears the response headers; declare it on the key instead.
+- The exception handler copies `ResultException.Extensions` into the body. An extension never replaces a
+  member the factory wrote, and `ResultException` rejects the names the body writes itself (`type`,
+  `title`, `status`, `detail`, `instance`, `traceId`, `requestId`, `errors`, `validation`, `code`) with
+  `ArgumentException` where it is made, so the mistake shows at the throw site.
+- Under Native AOT, add each extension value's type to the app's `JsonSerializerContext`, as for enum
+  parameters. `AotWebSmokeTest` checks the code, `Retry-After`, a computed header and an extension.
+
+## Enrichers: `IResultProblemDetailsEnricher`
+
+For anything key metadata cannot say, register an enricher. It sees the request, the failure, the thrown
+exception and the body, and can change the body, the status and the headers:
+
+```csharp
+public sealed class TenantEnricher(ITenantContext tenant) : IResultProblemDetailsEnricher
+{
+    public ValueTask EnrichAsync(ResultProblemEnrichmentContext context, CancellationToken cancellationToken)
+    {
+        context.ProblemDetails.Extensions["tenant"] = tenant.Id;
+        return ValueTask.CompletedTask;
+    }
+}
+
+builder.Services.AddResultProblemDetails();
+builder.Services.AddResultProblemDetailsEnricher<TenantEnricher>();   // ServiceLifetime.Scoped by default
+```
+
+- Every registered enricher runs once per answered failure, in registration order: a thrown
+  `ResultException`, `ToProblemResult()`, `WithResultValidation()` and `ResultProblem`. A second
+  `AddResultProblemDetailsEnricher<T>()` for the same type changes nothing.
+- Enrichers are resolved from `HttpContext.RequestServices`, so scoped enrichers and scoped dependencies
+  work.
+- `ResultProblemEnrichmentContext` carries `HttpContext`, `Failure`, `Exception` (the thrown exception;
+  `null` on the returned paths), `ProblemDetails` and `SelectedMessage`, the message whose code and headers
+  the response carries.
+- Enrichers run after the body is built and the declared headers are set, and before the status, the
+  trace id header and the body are written. On the controller path they run when the result executes,
+  after `CustomizeProblemDetails`, which `ResultProblem` runs when it creates the result.
+- `IResultProblemDetailsFactory.Create` and `ResultExceptionHandler.Build` stay synchronous and only build
+  a body: no enrichers, no headers. `Build` does add the exception's extensions.

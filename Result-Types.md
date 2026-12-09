@@ -207,6 +207,8 @@ var result = Result.Error<User>(key, new object[] { "user-123" });
 - `ThrowIfFailure()`: throws `ResultException` when the result failed; does nothing on success
 - `ToException()`: the `ResultException` for a failed result, for `throw failure.ToException();` as the last statement of a method. Throws `InvalidOperationException` on successful results.
 - `Throw()`: throws that `ResultException`; marked `[DoesNotReturn]`, so nullable analysis treats the code after it as unreachable. Throws `InvalidOperationException` on successful results.
+- `ThrowIfFailure(extensions)`: as `ThrowIfFailure()`, with `ResultException.Extensions` taken from an anonymous object (`new { readiness }`) or an `IReadOnlyDictionary<string, object?>`; the ASP.NET Core handler copies them into the problem body
+- `ResultException.WithExtension(name, value)` / `WithExtensions(dictionary)`: a new exception with the same messages plus those extensions, for `throw failure.ToException().WithExtension("readiness", report);`. `ResultException.ReservedExtensionNames` lists the names an extension cannot take.
 
 See [Exception Bridging](Features-Guide.md#exception-bridging) for when to use which.
 
