@@ -197,7 +197,8 @@ public class ResultUnionTests
 
     /// <summary>
     /// The JSON shape of <see cref="Result{TValue}"/> is what its base layer writes (the strings below are the output
-    /// of fix/serialize-failed-result, b007d38); the view adds nothing to it. Making <see cref="Result{TValue}"/>
+    /// of fix/serialize-failed-result, b007d38, without the redacted message members #58 stopped serializing); the
+    /// view adds nothing to it. Making <see cref="Result{TValue}"/>
     /// itself a union broke it (#57).
     /// </summary>
     [Fact]
@@ -212,7 +213,7 @@ public class ResultUnionTests
         Assert.Equal("""{"IsSuccessful":true,"IsFailure":false,"ValidationMessages":[],"Keys":[]}""",
             JsonSerializer.Serialize(Result.Ok(), options));
         Assert.Equal(
-            """{"Value":0,"IsSuccessful":false,"IsFailure":true,"ValidationMessages":[{"TranslationKey":"User.Locked","Parameters":[],"KeyDefinition":{"Key":"User.Locked","TranslationKey":"User.Locked","Parameters":[],"FieldName":null,"Metadata":{},"FieldParameter":null},"RawParameters":[],"NamedParameters":{},"RedactedParameters":[],"RedactedNamedParameters":{},"Field":null,"RedactedField":null}],"Keys":["User.Locked"]}""",
+            """{"Value":0,"IsSuccessful":false,"IsFailure":true,"ValidationMessages":[{"TranslationKey":"User.Locked","Parameters":[],"KeyDefinition":{"Key":"User.Locked","TranslationKey":"User.Locked","Parameters":[],"FieldName":null,"Metadata":{},"FieldParameter":null},"RawParameters":[],"NamedParameters":{},"Field":null}],"Keys":["User.Locked"]}""",
             JsonSerializer.Serialize(Result.Error<int>(Locked), options));
     }
 }

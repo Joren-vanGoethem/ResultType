@@ -626,8 +626,8 @@ var typed = Result<User>.Error(EmailRequiredKey).AtField("contacts[3].email");
   A field that already starts with `/` is already a pointer, and `ToJsonPointer` returns it unchanged.
   Inside a segment, `~` becomes `~0` and `/` becomes `~1`.
 - If the field parameter is also sensitive ([Sensitive Parameters](#sensitive-parameters)),
-  `message.RedactedField` is `***`, and the problem body shows that. `Field` keeps the real value. A field
-  from `AtField` or `FieldName` is never redacted.
+  `message.RedactedField` is `***`, and the problem body and a serialized result show that. `Field` keeps the
+  real value in code. A field from `AtField` or `FieldName` is never redacted.
 
 ### Key Metadata
 
@@ -873,6 +873,9 @@ failure.ValidationMessages[0].RedactedParameters; // ["***", "3"]
   it and a message shown to the caller can include it when the key's author writes it into the template.
 - `RedactedParameters` and `RedactedNamedParameters` are the redacted forms. Use them when you write
   parameters to a log yourself.
+- A result serialized with `System.Text.Json` writes the redacted forms under `Parameters`, `RawParameters`,
+  `NamedParameters` and `Field`, with reflection and with a source-generated context alike. See
+  [Serializing a result](Result-Types.md#serializing-a-result).
 - An unknown name throws `ArgumentException` when the key is built, so a typo fails at startup rather than
   leaking. The marks survive later `WithFieldName`, `WithMetadata`, `WithHttpStatusCode` and
   `With…Parameter` calls.

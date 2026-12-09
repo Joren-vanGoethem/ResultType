@@ -39,8 +39,8 @@ namespace JV.ResultUtilities.ValidationMessage
         public object? DefaultValue { get; }
 
         /// <summary>
-        /// True when the value must not appear in exception text, logs or the parameters a problem body echoes.
-        /// Those show <see cref="RedactedValue"/> instead. A translator still receives the real value through
+        /// True when the value must not appear in exception text, logs, the parameters a problem body echoes or a
+        /// message serialized to JSON. Those show <see cref="RedactedValue"/> instead. A translator still receives the real value through
         /// <see cref="ValidationMessage.Parameters"/> and <see cref="ValidationMessage.NamedParameters"/>.
         /// </summary>
         public bool IsSensitive { get; }
