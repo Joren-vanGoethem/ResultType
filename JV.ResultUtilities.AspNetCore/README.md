@@ -40,7 +40,7 @@ The body:
   "status": 404,
   "detail": "User 3f2c… was not found.",
   "instance": "GET /api/users/3f2c…",
-  "traceId": "…", "requestId": "…",
+  "traceId": "4bf92f3577b34da6a3ce929d0e0e4736", "requestId": "0HNQ…",
   "errors":     { "": ["User 3f2c… was not found."] },
   "validation": [{ "key": "User.NotFound", "field": null, "message": "…", "parameters": { "id": "3f2c…" } }]
 }
@@ -184,3 +184,32 @@ Under Native AOT, the problem body serializes through source-generated JSON meta
 
 - **Enums and other parameter types.** An enum value, a custom type, or a lenient message's surplus value cannot be listed in the package's context. Add the type to the app's own context, `[JsonSerializable(typeof(OrderState))]`, and the enum is written as its number. Without that, writing the body throws `NotSupportedException` and the request answers 500.
 - **Keep the resolver chain.** Insert the app's context into `TypeInfoResolverChain`. Assigning `SerializerOptions.TypeInfoResolver` after `AddResultProblemDetails` replaces the chain and drops the package's context.
+
+## Trace id
+
+`traceId` in a body this package writes is the 32-hex W3C trace id of the current `Activity`
+(`4bf92f3577b34da6a3ce929d0e0e4736`): the value logs and trace backends index on. With no current
+`Activity` it is the request id, the same value as `requestId`. Two options change that:
+
+```csharp
+builder.Services.AddResultProblemDetails(options =>
+{
+    options.TraceIdFormat = ResultTraceIdFormat.TraceParent;   // the full "00-<trace>-<span>-01"
+    options.TraceIdResponseHeader = "X-Trace-Id";               // same value as a response header
+});
+```
+
+- `TraceIdFormat` is `ResultTraceIdFormat.TraceId` (default) or `ResultTraceIdFormat.TraceParent`, the
+  `traceparent` that ASP.NET Core's own problem bodies carry.
+- `TraceIdResponseHeader` (default `null`) writes the same value to that header on every answer from
+  `ResultExceptionHandler`, `WithResultValidation()` and `ToProblemResult()`, including the empty-body
+  answer to `Accept: text/html`. Set it here rather than in a middleware: `UseExceptionHandler` clears the
+  response headers before the handler runs, so a header written earlier in the pipeline is gone.
+- ASP.NET Core's default `IProblemDetailsWriter` replaces `traceId` with `Activity.Current.Id` before it
+  runs `CustomizeProblemDetails`. `AddResultProblemDetails` chains a step in front of your
+  `CustomizeProblemDetails` that puts the package's value back. The step is added as a post-configure, so
+  your callback is kept whether you set it before or after `AddResultProblemDetails`, and it runs after
+  the step, free to set `traceId` itself. A callback you assign in your own `PostConfigure` registered
+  after `AddResultProblemDetails` replaces the step.
+- Only bodies this package builds are touched. The framework's own 500 for any other exception keeps
+  its `traceparent`.

@@ -889,6 +889,23 @@ users.MapGet("/{id:guid}", async (Guid id, IUserService service, CancellationTok
 - Under Native AOT, add enum parameter types to the app's `JsonSerializerContext`; the package's own
   context covers the other parameter types.
 
+The body's `traceId` is the 32-hex W3C trace id of the current `Activity`, the value your logs and trace
+backend index on, or the request id when no `Activity` is current:
+
+```c#
+builder.Services.AddResultProblemDetails(options =>
+{
+    options.TraceIdFormat = ResultTraceIdFormat.TraceParent;   // "00-<trace>-<span>-01" instead
+    options.TraceIdResponseHeader = "X-Trace-Id";               // same value as a response header
+});
+```
+
+- ASP.NET Core's default problem writer replaces `traceId` with the `traceparent`. `AddResultProblemDetails`
+  puts the package's value back in a step it chains in front of your own `CustomizeProblemDetails`, so
+  your callback still runs, last. The framework's own 500 bodies keep the `traceparent`.
+- Set the header through `TraceIdResponseHeader`, not a middleware: `UseExceptionHandler` clears the
+  response headers before the handler runs.
+
 See the package README for the full body and options.
 
 ## Async Pipelines
