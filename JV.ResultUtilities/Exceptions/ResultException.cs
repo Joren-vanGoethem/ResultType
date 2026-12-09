@@ -15,7 +15,7 @@ public sealed class ResultException : Exception
   /// The translation keys of <see cref="ValidationMessages"/>, in order, for log calls and tests that
   /// branch on which failure occurred without re-deriving it from the messages.
   /// </summary>
-  public IReadOnlyList<string> Keys => ValidationMessages.Select(m => m.TranslationKey).ToArray();
+  public IReadOnlyList<string> Keys => ResultType.KeysOf(ValidationMessages);
 
   public ResultException(Result result)
     : base(string.Join("; ", result.ValidationMessages.Select(m => m.MapToErrorMessage())))
