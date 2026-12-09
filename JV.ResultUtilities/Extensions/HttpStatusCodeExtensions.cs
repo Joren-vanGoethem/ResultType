@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Net;
 using JV.ResultUtilities.ValidationMessage;
 
@@ -12,6 +13,12 @@ namespace JV.ResultUtilities.Extensions
     {
         /// <summary>Stores a <see cref="System.Net.HttpStatusCode"/>. Written by <c>WithHttpStatusCode</c>.</summary>
         public const string HttpStatusCode = "http.status";
+
+        /// <summary>
+        /// Stores the <see cref="int"/> priority of a key's status when a failure carries several statuses.
+        /// Written by <c>WithHttpStatusPriority</c>.
+        /// </summary>
+        public const string HttpStatusPriority = "http.status.priority";
     }
 
     /// <summary>
@@ -58,6 +65,30 @@ namespace JV.ResultUtilities.Extensions
             /// <summary>The status the key declares, or null when it declares none.</summary>
             public HttpStatusCode? GetHttpStatusCode()
                 => definition.TryGetHttpStatusCode(out var code) ? code : null;
+
+            /// <summary>
+            /// Returns a copy of <paramref name="definition"/> whose <see cref="ValidationKeyDefinition.Metadata"/>
+            /// carries <paramref name="priority"/> under <see cref="ValidationKeyMetadata.HttpStatusPriority"/>.
+            /// When a failure carries several messages, the status of the key with the highest priority wins;
+            /// a key without one has priority 0, so a negative priority yields to every other key. See
+            /// <see cref="HttpStatusSelection"/> for the whole rule.
+            /// </summary>
+            public ValidationKeyDefinition WithHttpStatusPriority(int priority)
+            {
+                if (definition == null) throw new ArgumentNullException(nameof(definition));
+                return definition.WithMetadata(ValidationKeyMetadata.HttpStatusPriority, priority);
+            }
+
+            /// <summary>Reads the priority stored by <see cref="WithHttpStatusPriority"/>.</summary>
+            public bool TryGetHttpStatusPriority(out int priority)
+            {
+                if (definition == null) throw new ArgumentNullException(nameof(definition));
+                return definition.TryGetMetadata(ValidationKeyMetadata.HttpStatusPriority, out priority);
+            }
+
+            /// <summary>The priority the key declares, or null when it declares none.</summary>
+            public int? GetHttpStatusPriority()
+                => definition.TryGetHttpStatusPriority(out var priority) ? priority : null;
         }
 
         extension(ValidationMessage.ValidationMessage message)
@@ -78,29 +109,44 @@ namespace JV.ResultUtilities.Extensions
         {
             /// <summary>
             /// The single status an API should answer a failed result with, when its messages declare one.
-            /// Picks the numerically highest declared status, so a 5xx outranks a 4xx and a 409 outranks a 404
-            /// — the most specific refusal wins over "not found". Messages whose key declares no status are
-            /// ignored; returns false on success or when no message declares one, and the caller falls back
-            /// to its default (typically 400).
+            /// Only messages whose key declares a status take part. Among them the key with the highest
+            /// <see cref="WithHttpStatusPriority"/> wins (0 when a key declares none); on a tie the
+            /// numerically highest status wins, so a 5xx outranks a 4xx and a 409 outranks a 404. Returns
+            /// false on success or when no message declares a status, and the caller falls back to its
+            /// default (typically 400). The ASP.NET Core exception handler applies the same rule through
+            /// <see cref="HttpStatusSelection"/>.
             /// </summary>
             public bool TryGetHttpStatusCode(out HttpStatusCode statusCode)
             {
                 if (result == null) throw new ArgumentNullException(nameof(result));
 
-                HttpStatusCode? best = null;
-                foreach (var message in result.ValidationMessages)
+                var declared = DeclaredStatuses(result.ValidationMessages);
+                if (declared.Count == 0)
                 {
-                    if (!message.TryGetHttpStatusCode(out var code)) continue;
-                    if (best == null || (int)code > (int)best.Value) best = code;
+                    statusCode = default;
+                    return false;
                 }
 
-                statusCode = best ?? default;
-                return best != null;
+                statusCode = (HttpStatusCode)HttpStatusSelection.SelectStatus(declared);
+                return true;
             }
 
             /// <summary>Nullable form of <see cref="TryGetHttpStatusCode(ResultType, out HttpStatusCode)"/>.</summary>
             public HttpStatusCode? GetHttpStatusCode()
                 => result.TryGetHttpStatusCode(out var code) ? code : null;
+        }
+
+        private static List<(ValidationMessage.ValidationMessage Message, int Status)> DeclaredStatuses(
+            IReadOnlyList<ValidationMessage.ValidationMessage> messages)
+        {
+            var declared = new List<(ValidationMessage.ValidationMessage Message, int Status)>(messages.Count);
+            foreach (var message in messages)
+            {
+                if (message.TryGetHttpStatusCode(out var code))
+                    declared.Add((message, (int)code));
+            }
+
+            return declared;
         }
     }
 }

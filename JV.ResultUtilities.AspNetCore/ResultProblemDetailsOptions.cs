@@ -16,6 +16,7 @@ using ValidationMessage = JV.ResultUtilities.ValidationMessage.ValidationMessage
 public sealed class ResultProblemDetailsOptions
 {
     private readonly Dictionary<string, int> _statusByKey = new(StringComparer.Ordinal);
+    private readonly List<string> _precedence = [];
 
     /// <summary>Status for a message whose key declares none. Default 400.</summary>
     public int DefaultStatusCode { get; set; } = 400;
@@ -64,12 +65,22 @@ public sealed class ResultProblemDetailsOptions
     public string? TraceIdResponseHeader { get; set; }
 
     /// <summary>
-    /// Picks the response status from the per-message statuses (one per message, each resolved from key
-    /// metadata, then <see cref="MapStatus"/>, then <see cref="DefaultStatusCode"/>). The default: when
-    /// every message agrees, that status; when they disagree and any is a 5xx, the highest; otherwise
-    /// <see cref="DefaultStatusCode"/>.
+    /// Picks the response status from the per-message statuses (one per message, each resolved by
+    /// <see cref="ResolveStatus"/>). It sees the statuses only; to see each message's key, set
+    /// <see cref="MessageStatusSelector"/>, which wins when both are set. Without either,
+    /// <see cref="SelectStatus(IReadOnlyList{ValidationMessage})"/> applies the default rule: the key listed
+    /// first in <see cref="StatusPrecedence"/>, then the highest <c>WithHttpStatusPriority</c>, then the
+    /// highest status.
     /// </summary>
     public Func<IReadOnlyList<int>, int>? StatusSelector { get; set; }
+
+    /// <summary>
+    /// Picks the response status from each message paired with the status <see cref="ResolveStatus"/>
+    /// gives it, in the failure's order, so the selector can branch on <c>Message.KeyDefinition</c>. Wins
+    /// over <see cref="StatusSelector"/> when both are set. Call <see cref="HttpStatusSelection.SelectStatus(IReadOnlyList{ValueTuple{ValidationMessage, int}})"/>
+    /// to fall back to the default rule for the cases you do not handle.
+    /// </summary>
+    public Func<IReadOnlyList<(ValidationMessage Message, int Status)>, int>? MessageStatusSelector { get; set; }
 
     /// <summary>
     /// Maps a key to a status without touching the key's declaration — for keys you do not own, or
@@ -83,26 +94,79 @@ public sealed class ResultProblemDetailsOptions
         return this;
     }
 
+    /// <summary>
+    /// Ranks <paramref name="keys"/> above every other key when a failure carries several statuses: the
+    /// first listed key that the failure carries decides the status, whatever the keys' own
+    /// <c>WithHttpStatusPriority</c> says. Use it for keys you do not own, as <see cref="MapStatus"/> is for
+    /// their status. Keys you do not list keep their own priority, below every listed key. Calling it again
+    /// appends after the keys already listed; a key already listed keeps its place.
+    /// </summary>
+    public ResultProblemDetailsOptions StatusPrecedence(params ValidationKeyDefinition[] keys)
+    {
+        ArgumentNullException.ThrowIfNull(keys);
+        foreach (var key in keys)
+        {
+            ArgumentNullException.ThrowIfNull(key, nameof(keys));
+            if (!_precedence.Contains(key.Key, StringComparer.Ordinal))
+                _precedence.Add(key.Key);
+        }
+
+        return this;
+    }
+
     /// <summary>Resolves the status for one message. Exposed for tests and custom handlers.</summary>
     public int ResolveStatus(ValidationMessage message)
     {
         if (message.TryGetHttpStatusCode(out var declared))
             return (int)declared;
 
-        var key = message.KeyDefinition?.Key ?? message.TranslationKey;
-        return _statusByKey.TryGetValue(key, out var mapped) ? mapped : DefaultStatusCode;
+        return _statusByKey.TryGetValue(KeyOf(message), out var mapped) ? mapped : DefaultStatusCode;
     }
 
-    /// <summary>Applies <see cref="StatusSelector"/> or the default rule to the per-message statuses.</summary>
+    /// <summary>
+    /// Picks the response status for <paramref name="messages"/>, as the exception handler and every other
+    /// path of this package do. Each message takes part with the status <see cref="ResolveStatus"/> gives
+    /// it: its key's declared status, else <see cref="MapStatus"/>, else <see cref="DefaultStatusCode"/>.
+    /// Then <see cref="MessageStatusSelector"/> decides when set, else <see cref="StatusSelector"/>, else the
+    /// default rule: the key listed first in <see cref="StatusPrecedence"/>, then the highest
+    /// <c>WithHttpStatusPriority</c> (0 when a key declares none), then the highest status. That is the rule
+    /// <c>result.GetHttpStatusCode()</c> applies in the core library, implemented once in
+    /// <see cref="HttpStatusSelection"/>. No messages answer <see cref="DefaultStatusCode"/>.
+    /// </summary>
+    public int SelectStatus(IReadOnlyList<ValidationMessage> messages)
+    {
+        ArgumentNullException.ThrowIfNull(messages);
+        if (messages.Count == 0) return DefaultStatusCode;
+
+        var resolved = messages.Select(m => (Message: m, Status: ResolveStatus(m))).ToArray();
+        if (MessageStatusSelector != null) return MessageStatusSelector(resolved);
+        if (StatusSelector != null) return StatusSelector(resolved.Select(r => r.Status).ToArray());
+
+        return HttpStatusSelection.SelectStatus(resolved, PrecedenceOf);
+    }
+
+    /// <summary>
+    /// Applies <see cref="StatusSelector"/> to bare statuses, or else picks the highest. Without the
+    /// messages it cannot see <see cref="StatusPrecedence"/>, key priorities or
+    /// <see cref="MessageStatusSelector"/>; the package itself calls
+    /// <see cref="SelectStatus(IReadOnlyList{ValidationMessage})"/>. No statuses answer
+    /// <see cref="DefaultStatusCode"/>.
+    /// </summary>
     public int SelectStatus(IReadOnlyList<int> statuses)
     {
+        ArgumentNullException.ThrowIfNull(statuses);
         if (statuses.Count == 0) return DefaultStatusCode;
         if (StatusSelector != null) return StatusSelector(statuses);
 
-        var first = statuses[0];
-        if (statuses.All(s => s == first)) return first;
-
-        var max = statuses.Max();
-        return max >= 500 ? max : DefaultStatusCode;
+        return statuses.Max();
     }
+
+    // The first listed key ranks highest; an unlisted key ranks 0, below every listed one.
+    private int PrecedenceOf(ValidationMessage message)
+    {
+        var index = _precedence.IndexOf(KeyOf(message));
+        return index < 0 ? 0 : _precedence.Count - index;
+    }
+
+    private static string KeyOf(ValidationMessage message) => message.KeyDefinition?.Key ?? message.TranslationKey;
 }

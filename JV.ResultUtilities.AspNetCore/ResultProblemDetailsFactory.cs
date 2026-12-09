@@ -99,7 +99,7 @@ public sealed class ResultProblemDetailsFactory : IResultProblemDetailsFactory
     private ProblemDetails BuildProblem(HttpContext httpContext, IReadOnlyList<ValidationMessage> messages, int? statusOverride)
     {
         var opts = _options.Value;
-        var statusCode = statusOverride ?? opts.SelectStatus(messages.Select(opts.ResolveStatus).ToArray());
+        var statusCode = statusOverride ?? opts.SelectStatus(messages);
         var translated = messages.Select(m => ResultMessageText.TranslateOrKey(_translator, m)).ToArray();
 
         var problem = new ProblemDetails

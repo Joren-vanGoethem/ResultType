@@ -163,7 +163,7 @@ public class ResultExceptionHandlerTests
     }
 
     [Fact]
-    public async Task MixedStatuses_FallBackToDefault()
+    public async Task MixedStatuses_PickTheHighest_TheDefaultTakingPartForTheKeyWithoutOne()
     {
         var (handler, sink, _) = Create();
         var failed = Result.Create([
@@ -173,7 +173,7 @@ public class ResultExceptionHandlerTests
 
         await handler.TryHandleAsync(Context(), Thrown(failed), CancellationToken.None);
 
-        Assert.Equal(400, sink.Captured!.Status);
+        Assert.Equal(404, sink.Captured!.Status);
     }
 
     [Fact]
