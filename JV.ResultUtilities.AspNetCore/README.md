@@ -59,7 +59,8 @@ The body:
   give such clients a body, register an `IProblemDetailsWriter` whose `CanWrite` accepts their media
   type: `services.AddSingleton<IProblemDetailsWriter, HtmlProblemDetailsWriter>()`.
 - Status per message: `WithHttpStatusCode` (or the int `WithHttpStatus`) on the key, else `options.MapStatus`, else `DefaultStatusCode`
-  (400). Several messages: all equal → that status; otherwise any 5xx → the highest, else the default.
+  (400). Several messages: the key listed first in `options.StatusPrecedence`, then the highest
+  `WithHttpStatusPriority`, then the highest status. See [Choosing the status](#choosing-the-status).
 - Validation failures are logged at `Information` (configurable). They are client errors.
 
 `IResultMessageTranslator` is the one seam you implement: `string Translate(ValidationMessage)`. The
@@ -339,3 +340,51 @@ builder.Services.AddResultProblemDetails<KeyWithParametersResultMessageTranslato
 
 Parameters are `message.Parameters`, formatted with the invariant culture. Every parameter value then
 reaches the client in `detail`, `errors` and the hub message, as it already does in `validation`.
+
+## Choosing the status
+
+A failure with several messages answers one status. Each message gets a status first: the one its key
+declares (`WithHttpStatusCode` / `WithHttpStatus`), else `options.MapStatus`, else
+`options.DefaultStatusCode`. The handler then picks with the first of these that applies:
+
+1. `options.MessageStatusSelector`: `Func<IReadOnlyList<(ValidationMessage Message, int Status)>, int>`,
+   which sees each message's key.
+2. `options.StatusSelector`: `Func<IReadOnlyList<int>, int>`, which sees the statuses only.
+3. The default rule: the key listed first in `options.StatusPrecedence(...)`, then the highest
+   `WithHttpStatusPriority` (0 when a key declares none), then the highest status.
+
+An explicit status (`ResultProblem(result, statusCode: 409)`, `factory.Create(context, result, statusCode: 410)`)
+wins over all three.
+
+```csharp
+// Domain: "not found" decides when it is among the failures
+public static readonly ValidationKeyDefinition NotFound =
+    ValidationKeyDefinition.Create("Order.NotFound").WithGuidParameter("id")
+        .WithHttpStatusCode(HttpStatusCode.NotFound)
+        .WithHttpStatusPriority(1);
+
+// Host: rank keys you do not own; the first listed key the failure carries wins
+builder.Services.AddResultProblemDetails(options =>
+{
+    options.MapStatus(LegacyKeys.RateLimited, 429).MapStatus(LegacyKeys.Locked, 423);
+    options.StatusPrecedence(LegacyKeys.RateLimited, LegacyKeys.Locked);
+});
+```
+
+- The rule after `StatusPrecedence` is the core's `HttpStatusSelection.SelectStatus`, the one
+  `result.GetHttpStatusCode()` applies. For the same failure the handler answers
+  `result.GetHttpStatusCode()`, or `DefaultStatusCode` when that is `null`. The two differ only where the
+  handler sees more: its own options, or a message whose key declares no status, which the core leaves
+  out and the handler counts at `DefaultStatusCode`. Such a message decides the status only when it
+  outranks the declared ones: its key has a priority, every declared key has a negative one, or
+  `DefaultStatusCode` is above the declared winner.
+- `StatusPrecedence` ranks the listed keys above every key priority. Unlisted keys keep their own
+  priority below them. A second call appends; a key already listed keeps its place.
+- `MessageStatusSelector` wins over `StatusSelector`. Call `HttpStatusSelection.SelectStatus(messages)`
+  in it to fall back to priorities and statuses; that call does not apply `StatusPrecedence`.
+- `options.SelectStatus(messages)` runs the whole choice, for a custom handler. The older
+  `options.SelectStatus(statuses)` sees bare statuses, so it applies `StatusSelector` or picks the highest.
+
+Earlier versions answered "all equal → that status; any 5xx → the highest; otherwise `DefaultStatusCode`".
+A failure with a 404 and a 409 answered 400; it now answers 409, the status `result.GetHttpStatusCode()`
+has always returned.

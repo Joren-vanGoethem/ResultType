@@ -37,6 +37,8 @@ A practical guide to every feature in JV.ResultUtilities, with real-world exampl
 - [Exception Bridging](#exception-bridging)
   - [Logging a Failure's Keys](#logging-a-failures-keys)
   - [Ending a Method with a Failure](#ending-a-method-with-a-failure)
+- [ASP.NET Core (JV.ResultUtilities.AspNetCore)](#aspnet-core-jvresultutilitiesaspnetcore)
+  - [Choosing one status for several messages](#choosing-one-status-for-several-messages)
 - [Async Pipelines](#async-pipelines)
   - [Passing a cancellation token](#passing-a-cancellation-token)
   - [Performance](#performance)
@@ -541,10 +543,37 @@ private static readonly ValidationKeyDefinition NotFoundKey =
 
 // At the API boundary — on the key, a message, or the whole result:
 if (message.KeyDefinition.TryGetHttpStatusCode(out var status)) ...
-if (result.TryGetHttpStatusCode(out var status))      // highest status across its messages
-    response.StatusCode = (int)status;                 // 409 outranks 404, 5xx outranks 4xx
+if (result.TryGetHttpStatusCode(out var status))      // one status for all its messages
+    response.StatusCode = (int)status;                 // see the rule below
 // else fall back to 400
 ```
+
+When a failure carries several statuses, `WithHttpStatusPriority(int)` says which key decides:
+
+```c#
+private static readonly ValidationKeyDefinition ShippedKey =
+    ValidationKeyDefinition.Create("order.shipped")
+    .WithHttpStatusCode(HttpStatusCode.Conflict);
+
+private static readonly ValidationKeyDefinition OrderNotFoundKey =
+    ValidationKeyDefinition.Create("order.not.found")
+    .WithHttpStatusCode(HttpStatusCode.NotFound)
+    .WithHttpStatusPriority(1);                        // "not found" outranks every other refusal
+
+Result.Create([ValidationMessage.Create(ShippedKey), ValidationMessage.Create(OrderNotFoundKey)])
+    .GetHttpStatusCode();                              // NotFound; without the priority, Conflict
+```
+
+`result.TryGetHttpStatusCode` applies one rule, `HttpStatusSelection.SelectStatus`:
+
+1. Only messages whose key declares a status take part. With none, it returns `false`.
+2. The key with the highest priority wins. A key without `WithHttpStatusPriority` has priority 0, so a
+   negative priority yields to every other key.
+3. On a tie, the highest status wins: 409 outranks 404, and a 5xx outranks a 4xx.
+
+The ASP.NET Core exception handler applies the same rule, so for the same failure it answers
+`result.GetHttpStatusCode()`, or its default status when that is `null`. See
+[ASP.NET Core](#aspnet-core-jvresultutilitiesaspnetcore) for the handler options that refine it.
 
 Anything else goes through the general bag:
 
@@ -910,8 +939,9 @@ app.UseExceptionHandler();
 In a trimmed or Native AOT app, register each validator with `AddResultValidator<TValidator>()`. The assembly scan reflects over every type and is marked `[RequiresUnreferencedCode]`.
 
 - `WithHttpStatus(404)` on a key makes every failure carrying it a 404; `options.MapStatus(key, code)`
-  does the same for keys you do not own. Mixed statuses fall back to the default (400) unless a 5xx is
-  among them.
+  does the same for keys you do not own. Mixed statuses follow the core's rule: the highest
+  `WithHttpStatusPriority` first, then the highest status. See
+  [Choosing one status for several messages](#choosing-one-status-for-several-messages).
 - The body is RFC 9457 `application/problem+json` with `detail` (translated messages joined), `errors`
   (field → messages, ASP.NET's own shape) and `validation` (key, field, message, named parameters).
 - Only `ResultException` is handled; other exceptions stay with the framework's default handling, so no
@@ -985,6 +1015,68 @@ builder.Services.AddSignalR().AddResultHubFilter();
   and `detail` reads `User.NotFound (3f2c…)` instead of `User.NotFound`.
 
 See the package README for the full body and options.
+
+### Choosing one status for several messages
+
+The handler gives each message a status: the one its key declares, else `options.MapStatus`, else
+`options.DefaultStatusCode` (400). It then picks the response status with the first of these that applies:
+
+1. `options.MessageStatusSelector`, which sees each message paired with its status.
+2. `options.StatusSelector`, which sees the statuses only.
+3. The default rule, the same one `result.GetHttpStatusCode()` applies, with one tier added on top:
+   1. the key listed first in `options.StatusPrecedence(...)`;
+   2. then the highest `WithHttpStatusPriority` (0 when a key declares none);
+   3. then the highest status.
+
+An explicit status, `this.ResultProblem(result, statusCode: 409)` or `factory.Create(httpContext, result, statusCode: 410)`,
+wins over all three.
+
+```c#
+builder.Services.AddResultProblemDetails(options =>
+{
+    options.MapStatus(LegacyKeys.Locked, 423);                        // keys you do not own
+    options.MapStatus(LegacyKeys.RateLimited, 429);
+    options.StatusPrecedence(LegacyKeys.RateLimited, LegacyKeys.Locked); // first listed wins
+
+    // Or decide yourself, per key, and fall back to the default rule:
+    options.MessageStatusSelector = messages =>
+        messages.Any(m => m.Message.KeyDefinition.Key == LegacyKeys.Locked.Key)
+            ? StatusCodes.Status423Locked
+            : HttpStatusSelection.SelectStatus(messages);
+});
+```
+
+- `StatusPrecedence` ranks the listed keys above every other key, whatever the keys' own priorities say.
+  Keys you do not list keep their priority, below the listed ones. Calling it again appends; a key
+  already listed keeps its place. It matches on the key name, so a copy of the key with more parameters
+  still counts.
+- `MessageStatusSelector` wins over `StatusSelector` when both are set. `HttpStatusSelection.SelectStatus(messages)`
+  inside a selector applies priorities and statuses but not `StatusPrecedence`.
+
+For the same failure, the handler answers `result.GetHttpStatusCode()`, or `DefaultStatusCode` when that
+is `null`. With the default options:
+
+| Messages' statuses | `result.GetHttpStatusCode()` | Handler |
+|---|---|---|
+| 404 + 409 | 409 | 409 |
+| 404 (priority 1) + 409 | 404 | 404 |
+| 404 + 409 (priority −1) | 404 | 404 |
+| 404 (priority 1) + 503 | 404 | 404 |
+| 409 + 503 | 503 | 503 |
+| 404 + a key without a status | 404 | 404 |
+| a key without a status only | `null` | 400 |
+
+The two differ only where the handler sees something the core does not:
+
+- Its options: `MapStatus`, `StatusPrecedence`, a selector, or a `DefaultStatusCode` other than 400.
+- A message whose key declares no status. The core leaves it out. The handler counts it at
+  `DefaultStatusCode`, so it decides the status when it outranks the declared ones: a priority on a key
+  without a status, a negative priority on every declared key, or, when no declared key has a positive
+  priority, a `DefaultStatusCode` above the status the core picks (`DefaultStatusCode = 422` with a 404).
+
+Earlier versions of the handler used a different rule: all equal → that status; any 5xx → the highest;
+otherwise `DefaultStatusCode`. A failure with a 404 and a 409, or with a 404 and a key without a
+status, answered 400. It now answers 409 and 404.
 
 ## Async Pipelines
 
