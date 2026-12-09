@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Linq;
 
@@ -132,25 +133,78 @@ namespace JV.ResultUtilities.ValidationMessage
         /// </summary>
         internal bool ValidateSnapshot(ParameterSnapshot snapshot)
         {
+            return ClassifySnapshot(snapshot) switch
+            {
+                ParameterShape.Defaults => Parameters.All(p => p.DefaultValue != null && p.ValidateValue(p.DefaultValue)),
+                ParameterShape.Positional => ValidatePositional(PositionalValues(snapshot)),
+                ParameterShape.SingleString => ValidateSingleString(snapshot.Value!),
+                ParameterShape.Dictionary => ValidateNamed((IDictionary<string, object>)snapshot.Value!),
+                // ClassifySnapshot only picks this shape after the target parameter accepted the whole value.
+                ParameterShape.SingleValue => true,
+                ParameterShape.Properties => snapshot.ReadProperties() is { } properties && ValidateNamed(properties),
+                var shape => throw new UnreachableException($"Unhandled parameter shape {shape}.")
+            };
+        }
+
+        /// <summary>
+        /// How a supplied parameters value fills the declared <see cref="Parameters"/>.
+        /// </summary>
+        private enum ParameterShape
+        {
+            /// <summary>No value: every slot takes its default.</summary>
+            Defaults,
+
+            /// <summary>An <see cref="T:object[]"/>, or another enumerable with one item per declared parameter.</summary>
+            Positional,
+
+            /// <summary>A <see cref="string"/>: enumerable, but always one value.</summary>
+            SingleString,
+
+            /// <summary>An <c>IDictionary&lt;string, object&gt;</c> keyed by parameter name.</summary>
+            Dictionary,
+
+            /// <summary>A value the single target parameter accepts as a whole.</summary>
+            SingleValue,
+
+            /// <summary>Anything else: its public properties name the values.</summary>
+            Properties
+        }
+
+        /// <summary>
+        /// Decides how <paramref name="snapshot"/> fills the declared parameters. <see cref="ValidateSnapshot"/> and
+        /// <see cref="ResolveValidatedSnapshot"/> both branch on this one decision, so a value validation accepts is
+        /// resolved from the same source validation checked.
+        /// </summary>
+        private ParameterShape ClassifySnapshot(ParameterSnapshot snapshot)
+        {
             var parameters = snapshot.Value;
             if (parameters == null)
-                return Parameters.All(p => p.DefaultValue != null && p.ValidateValue(p.DefaultValue));
+                return ParameterShape.Defaults;
 
-            if (parameters is object[] positionalParams)
-                return ValidatePositional(positionalParams);
+            if (parameters is object[])
+                return ParameterShape.Positional;
 
             if (parameters is string) // Strings are enumerable but we want to treat them as single values
-                return ValidateSingleString(parameters);
+                return ParameterShape.SingleString;
 
-            if (parameters is IDictionary<string, object> dictionaryParams)
-                return ValidateNamed(dictionaryParams);
+            if (parameters is IDictionary<string, object>)
+                return ParameterShape.Dictionary;
 
-            // If it's an IEnumerable (and not string/object[] which are handled above), it might be positional
+            // Any other enumerable is positional when it has one item per parameter
             if (snapshot.Items is { } items && items.Count == Parameters.Count)
-                return ValidatePositional(items);
+                return ParameterShape.Positional;
 
-            return ValidateSingleValueOrProperties(snapshot);
+            // Single-value check before properties: primitives like decimal, Guid and DateTime have properties
+            // that would falsely match, and an enumerable the target parameter accepts is one value too
+            if (HasSingleTargetParameter() && SingleTargetParameter().ValidateValue(parameters))
+                return ParameterShape.SingleValue;
+
+            return ParameterShape.Properties;
         }
+
+        /// <summary>The positional values of a <see cref="ParameterShape.Positional"/> snapshot.</summary>
+        private static IReadOnlyList<object> PositionalValues(ParameterSnapshot snapshot) =>
+            snapshot.Value as object[] ?? (IReadOnlyList<object>)snapshot.Items!;
 
         private bool ValidatePositional(IReadOnlyList<object> values)
         {
@@ -172,7 +226,8 @@ namespace JV.ResultUtilities.ValidationMessage
             if (Parameters.Count(p => p.DefaultValue is null) != 1)
                 return false;
 
-            return Parameters[0].ValidateValue(value);
+            // Check the slot FillSingleValue puts the string in, not whichever parameter is declared first
+            return SingleTargetParameter().ValidateValue(value);
         }
 
         private bool ValidateNamed<TValue>(IDictionary<string, TValue> values)
@@ -192,26 +247,6 @@ namespace JV.ResultUtilities.ValidationMessage
                 return parameter.DefaultValue != null;
 
             return parameter.ValidateValue(value);
-        }
-
-        private bool ValidateSingleValueOrProperties(ParameterSnapshot snapshot)
-        {
-            var parameters = snapshot.Value!;
-            // Single-value check — must come before anonymous object check because primitive types
-            // like decimal, Guid, DateTime etc. have reflection properties that would falsely match
-            // the anonymous object branch
-            if (HasSingleTargetParameter() && SingleTargetParameter().ValidateValue(parameters))
-                return true;
-
-            // Support anonymous objects
-            if (snapshot.ReadProperties() is { } properties)
-                return ValidateNamed(properties);
-
-            // Final fallback: if there's only one parameter, maybe the 'parameters' object IS the value
-            if (HasSingleTargetParameter())
-                return SingleTargetParameter().ValidateValue(parameters);
-
-            return false;
         }
 
         /// <summary>
@@ -290,38 +325,28 @@ namespace JV.ResultUtilities.ValidationMessage
 
         private void FillResolvedValues(ParameterSnapshot snapshot, object?[] result)
         {
-            var parameters = snapshot.Value;
-            if (parameters == null)
+            var shape = ClassifySnapshot(snapshot);
+            switch (shape)
             {
-                FillDefaults(result);
-                return;
+                case ParameterShape.Defaults:
+                    FillDefaults(result);
+                    return;
+                case ParameterShape.Positional:
+                    FillPositional(PositionalValues(snapshot), result);
+                    return;
+                case ParameterShape.SingleString:
+                case ParameterShape.SingleValue:
+                    FillSingleValue(snapshot.Value!, result);
+                    return;
+                case ParameterShape.Dictionary:
+                    FillNamed((IDictionary<string, object>)snapshot.Value!, result);
+                    return;
+                case ParameterShape.Properties:
+                    ResolveFromReflection(snapshot, result);
+                    return;
+                default:
+                    throw new UnreachableException($"Unhandled parameter shape {shape}.");
             }
-
-            if (parameters is object[] positionalParams)
-            {
-                FillPositional(positionalParams, result);
-                return;
-            }
-
-            if (parameters is string)
-            {
-                FillSingleValue(parameters, result);
-                return;
-            }
-
-            if (parameters is IDictionary<string, object> dictionaryParams)
-            {
-                FillNamed(dictionaryParams, result);
-                return;
-            }
-
-            if (snapshot.Items is { } items)
-            {
-                FillFromEnumerable(snapshot, items, result);
-                return;
-            }
-
-            FillFromSingleValueOrProperties(snapshot, result);
         }
 
         private void FillDefaults(object?[] result)
@@ -348,39 +373,6 @@ namespace JV.ResultUtilities.ValidationMessage
                 values.TryGetValue(parameter.Name, out var value);
                 result[i] = (object?)value ?? parameter.DefaultValue;
             }
-        }
-
-        private void FillFromEnumerable(ParameterSnapshot snapshot, List<object> items, object?[] result)
-        {
-            if (items.Count == Parameters.Count)
-            {
-                FillPositional(items, result);
-                return;
-            }
-
-            if (HasSingleTargetParameter())
-            {
-                FillSingleValue(snapshot.Value!, result);
-                return;
-            }
-
-            // IEnumerable count didn't match and not a single-value scenario.
-            // Fall through to anonymous object handling (the object may have named properties).
-            ResolveFromReflection(snapshot, result);
-        }
-
-        private void FillFromSingleValueOrProperties(ParameterSnapshot snapshot, object?[] result)
-        {
-            var parameters = snapshot.Value!;
-            // Single-value check first — primitives like decimal/Guid have reflection properties
-            // that would falsely match the anonymous object branch
-            if (HasSingleTargetParameter() && SingleTargetParameter().ValidateValue(parameters))
-            {
-                FillSingleValue(parameters, result);
-                return;
-            }
-
-            ResolveFromReflection(snapshot, result);
         }
 
         private void EnsureAllResolved(object? parameters, object?[] result)
