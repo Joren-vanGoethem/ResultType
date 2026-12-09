@@ -24,7 +24,8 @@ public class HttpStatusPrecedenceTests
     // Same discovery as KeyBuilderOrderIndependenceTests, so a parameter builder added later is covered.
     private static readonly MethodInfo[] ParameterBuilders = typeof(TranslationKeyBuilderExtensions)
         .GetMethods(BindingFlags.Public | BindingFlags.Static | BindingFlags.DeclaredOnly)
-        .Where(m => m.Name.StartsWith("With", StringComparison.Ordinal)
+        .Where(m => !m.IsGenericMethodDefinition // WithEnumParameter<TEnum> takes a type argument; EnumLikeParameterTests covers it
+                    && m.Name.StartsWith("With", StringComparison.Ordinal)
                     && m.Name.EndsWith("Parameter", StringComparison.Ordinal)
                     && m.ReturnType == typeof(ValidationKeyDefinition))
         .ToArray();

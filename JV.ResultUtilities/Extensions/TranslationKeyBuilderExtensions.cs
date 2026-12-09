@@ -51,5 +51,17 @@ namespace JV.ResultUtilities.Extensions
             public ValidationKeyDefinition WithPhoneNumberParameter(string name, object? defaultValue = null)
                 => definition.WithParameter(new ValidationParameter(name, ParameterType.PhoneNumber, defaultValue));
         }
+
+        // Kept as a classic extension method: compiled from an extension block, its static form would carry a
+        // wrong nullable byte on TEnum (dotnet/roslyn#79896), the reason ResultExtensions.Ensure is classic too.
+        /// <summary>
+        /// Adds a <see cref="ParameterType.Enum"/> parameter that accepts instances of
+        /// <typeparamref name="TEnum"/> only: an enum, or an enum-like class such as a smart enum whose
+        /// <see cref="object.ToString"/> names the value. Unlike <c>WithEnumParameter(name)</c>, a value of
+        /// another enum type is rejected.
+        /// </summary>
+        public static ValidationKeyDefinition WithEnumParameter<TEnum>(this ValidationKeyDefinition definition,
+            string name, object? defaultValue = null)
+            => definition.WithParameter(new ValidationParameter(name, typeof(TEnum), defaultValue));
     }
 }

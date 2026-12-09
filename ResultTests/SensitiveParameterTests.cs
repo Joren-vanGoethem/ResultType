@@ -29,7 +29,8 @@ public class SensitiveParameterTests
 
     private static readonly MethodInfo[] ParameterBuilders = typeof(TranslationKeyBuilderExtensions)
         .GetMethods(BindingFlags.Public | BindingFlags.Static | BindingFlags.DeclaredOnly)
-        .Where(m => m.Name.StartsWith("With", StringComparison.Ordinal) && m.Name.EndsWith("Parameter", StringComparison.Ordinal))
+        .Where(m => !m.IsGenericMethodDefinition // WithEnumParameter<TEnum> takes a type argument; EnumLikeParameterTests covers it
+                    && m.Name.StartsWith("With", StringComparison.Ordinal) && m.Name.EndsWith("Parameter", StringComparison.Ordinal))
         .ToArray();
 
     public static TheoryData<string> Builders => new(ParameterBuilders.Select(m => m.Name));
