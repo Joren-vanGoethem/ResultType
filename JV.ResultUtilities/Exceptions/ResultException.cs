@@ -6,6 +6,12 @@ using JV.ResultUtilities.ValidationMessage;
 namespace JV.ResultUtilities.Exceptions;
 
 
+/// <summary>
+/// Carries a failed result's <see cref="ValidationMessages"/> through an exception. The message is each
+/// message's <see cref="ValidationMessage.ValidationMessage.MapToErrorMessage"/> joined with <c>"; "</c>, so a
+/// parameter the key marks sensitive shows as <see cref="ValidationParameter.RedactedValue"/> wherever the
+/// exception is logged.
+/// </summary>
 [Serializable]
 public sealed class ResultException : Exception
 {

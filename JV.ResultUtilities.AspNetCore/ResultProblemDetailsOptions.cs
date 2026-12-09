@@ -31,7 +31,8 @@ public sealed class ResultProblemDetailsOptions
 
     /// <summary>
     /// Emit <c>validation</c>: one <see cref="ValidationProblemEntry"/> per message, with the stable key,
-    /// field, translated message and named raw parameters. This is the lossless form. Default true.
+    /// field, translated message and named raw parameters. This is the lossless form, except that a parameter
+    /// the key marks sensitive carries <c>"***"</c> instead of its value. Default true.
     /// </summary>
     public bool IncludeValidationExtension { get; set; } = true;
 

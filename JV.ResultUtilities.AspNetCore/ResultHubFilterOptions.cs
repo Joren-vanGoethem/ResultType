@@ -11,7 +11,8 @@ public enum ResultHubErrorFormat
 
     /// <summary>
     /// The key with its invariant-formatted parameters, then the translated message:
-    /// <c>User.NotFound (3f2c…): User 3f2c… was not found.</c> Every parameter value reaches the client.
+    /// <c>User.NotFound (3f2c…): User 3f2c… was not found.</c> Every parameter value reaches the client, except
+    /// that a parameter the key marks sensitive shows as <c>***</c> in the key part.
     /// </summary>
     KeyWithParametersAndMessage,
 }

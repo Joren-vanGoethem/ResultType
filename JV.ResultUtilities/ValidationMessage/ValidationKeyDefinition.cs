@@ -28,15 +28,22 @@ namespace JV.ResultUtilities.ValidationMessage
         /// </summary>
         public IReadOnlyDictionary<string, object> Metadata { get; }
 
+        /// <summary>
+        /// Set by <see cref="WithSensitiveParameters"/>: every parameter is sensitive, including those declared
+        /// after it and, for a lenient message, any surplus value.
+        /// </summary>
+        private readonly bool _allParametersSensitive;
+
         private ValidationKeyDefinition(string key, string translationKey,
             IEnumerable<ValidationParameter> parameters, string? fieldName = null,
-            IReadOnlyDictionary<string, object>? metadata = null)
+            IReadOnlyDictionary<string, object>? metadata = null, bool allParametersSensitive = false)
         {
             Key = key ?? throw new ArgumentNullException(nameof(key));
             TranslationKey = translationKey ?? throw new ArgumentNullException(nameof(translationKey));
             Parameters = parameters?.ToList().AsReadOnly() ?? new List<ValidationParameter>().AsReadOnly();
             FieldName = fieldName;
             Metadata = metadata ?? EmptyMetadata;
+            _allParametersSensitive = allParametersSensitive;
         }
 
         /// <summary>
@@ -47,8 +54,49 @@ namespace JV.ResultUtilities.ValidationMessage
             if (string.IsNullOrWhiteSpace(fieldName))
                 throw new ArgumentException($"'{nameof(fieldName)}' cannot be null or whitespace.", nameof(fieldName));
 
-            return new ValidationKeyDefinition(Key, TranslationKey, Parameters, fieldName, Metadata);
+            return new ValidationKeyDefinition(Key, TranslationKey, Parameters, fieldName, Metadata, _allParametersSensitive);
         }
+
+        /// <summary>
+        /// Returns a copy of this key whose parameter <paramref name="name"/> is sensitive: exception text, logs and
+        /// the parameters a problem body echoes show <see cref="ValidationParameter.RedactedValue"/> instead of its
+        /// value, while a translator still receives the real value. Call it after the <c>With…Parameter</c> builder
+        /// that declares the parameter; later <c>With…</c> calls keep the mark.
+        /// </summary>
+        /// <exception cref="ArgumentException">The key declares no parameter named <paramref name="name"/>.</exception>
+        public ValidationKeyDefinition WithSensitiveParameter(string name)
+        {
+            if (string.IsNullOrWhiteSpace(name))
+                throw new ArgumentException($"'{nameof(name)}' cannot be null or whitespace.", nameof(name));
+            if (Parameters.All(p => p.Name != name))
+                throw new ArgumentException(
+                    $"Key '{Key}' declares no parameter named '{name}'. Declare the parameter before marking it sensitive.",
+                    nameof(name));
+
+            var parameters = Parameters.Select(p => p.Name == name ? p.AsSensitive() : p);
+            return new ValidationKeyDefinition(Key, TranslationKey, parameters, FieldName, Metadata, _allParametersSensitive);
+        }
+
+        /// <summary>
+        /// Returns a copy of this key whose every parameter is sensitive (see <see cref="WithSensitiveParameter"/>),
+        /// including parameters declared after this call and any surplus value of a lenient message.
+        /// </summary>
+        public ValidationKeyDefinition WithSensitiveParameters()
+        {
+            var parameters = Parameters.Select(p => p.AsSensitive());
+            return new ValidationKeyDefinition(Key, TranslationKey, parameters, FieldName, Metadata, allParametersSensitive: true);
+        }
+
+        /// <summary>
+        /// True when the value at <paramref name="index"/> must be redacted: a declared parameter marked
+        /// sensitive, or any position on a key marked with <see cref="WithSensitiveParameters"/>.
+        /// </summary>
+        internal bool IsSensitiveAt(int index) =>
+            index < Parameters.Count ? Parameters[index].IsSensitive : _allParametersSensitive;
+
+        /// <summary>True when any value of a message for this key is redacted.</summary>
+        internal bool HasSensitiveParameters =>
+            _allParametersSensitive || Parameters.Any(p => p.IsSensitive);
 
         /// <summary>
         /// Returns a copy of this key with <paramref name="value"/> stored under <paramref name="name"/> in
@@ -61,18 +109,21 @@ namespace JV.ResultUtilities.ValidationMessage
             if (value == null) throw new ArgumentNullException(nameof(value));
 
             var metadata = new Dictionary<string, object>(Metadata) { [name] = value };
-            return new ValidationKeyDefinition(Key, TranslationKey, Parameters, FieldName, metadata);
+            return new ValidationKeyDefinition(Key, TranslationKey, Parameters, FieldName, metadata, _allParametersSensitive);
         }
 
         /// <summary>
         /// Returns a copy of this key with <paramref name="parameter"/> appended to <see cref="Parameters"/>,
-        /// keeping <see cref="FieldName"/> and <see cref="Metadata"/>. Every <c>With…Parameter</c> builder goes
-        /// through here, so the builders can be called before or after <see cref="WithFieldName"/> and
-        /// <see cref="WithMetadata"/> with the same result.
+        /// keeping <see cref="FieldName"/>, <see cref="Metadata"/> and the sensitive marks. Every
+        /// <c>With…Parameter</c> builder goes through here, so the builders can be called before or after
+        /// <see cref="WithFieldName"/>, <see cref="WithMetadata"/> and <see cref="WithSensitiveParameters"/> with
+        /// the same result.
         /// </summary>
         internal ValidationKeyDefinition WithParameter(ValidationParameter parameter)
         {
-            return new ValidationKeyDefinition(Key, TranslationKey, Parameters.Append(parameter), FieldName, Metadata);
+            var appended = _allParametersSensitive ? parameter.AsSensitive() : parameter;
+            return new ValidationKeyDefinition(Key, TranslationKey, Parameters.Append(appended), FieldName, Metadata,
+                _allParametersSensitive);
         }
 
         /// <summary>

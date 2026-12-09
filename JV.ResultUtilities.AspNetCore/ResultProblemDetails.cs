@@ -8,7 +8,10 @@ namespace JV.ResultUtilities.AspNetCore;
 /// <param name="Key">The stable translation key, e.g. <c>Backtest.NotFound</c>. Branch on this, never on <paramref name="Message"/>.</param>
 /// <param name="Field">The form field the key was declared for (<c>ValidationKeyDefinition.FieldName</c>), or null.</param>
 /// <param name="Message">The translated, human-readable text.</param>
-/// <param name="Parameters">Raw parameter values keyed by the names declared on the key.</param>
+/// <param name="Parameters">
+/// Raw parameter values keyed by the names declared on the key. A parameter the key marks sensitive carries
+/// <c>"***"</c> (<c>ValidationParameter.RedactedValue</c>) instead of its value.
+/// </param>
 public sealed record ValidationProblemEntry(
     string Key,
     string? Field,

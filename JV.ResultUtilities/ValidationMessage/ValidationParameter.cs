@@ -26,16 +26,41 @@ namespace JV.ResultUtilities.ValidationMessage
     {
         private static readonly CultureInfo Invariant = CultureInfo.InvariantCulture;
 
+        /// <summary>
+        /// The text that stands in for a sensitive parameter's value wherever the library renders parameters
+        /// for logs and diagnostics: <see cref="ValidationMessage.MapToErrorMessage"/>, the exception message,
+        /// <c>ToStringWithParameters()</c> and <see cref="ValidationMessage.RedactedParameters"/>.
+        /// </summary>
+        public const string RedactedValue = "***";
+
         public string Name { get; }
         public ParameterType Type { get; }
         public object? DefaultValue { get; }
 
+        /// <summary>
+        /// True when the value must not appear in exception text, logs or the parameters a problem body echoes.
+        /// Those show <see cref="RedactedValue"/> instead. A translator still receives the real value through
+        /// <see cref="ValidationMessage.Parameters"/> and <see cref="ValidationMessage.NamedParameters"/>.
+        /// </summary>
+        public bool IsSensitive { get; }
+
         public ValidationParameter(string name, ParameterType type, object? defaultValue = null)
+            : this(name, type, defaultValue, isSensitive: false)
+        {
+        }
+
+        /// <summary>Creates a parameter, marked sensitive when <paramref name="isSensitive"/> is true (see <see cref="IsSensitive"/>).</summary>
+        public ValidationParameter(string name, ParameterType type, object? defaultValue, bool isSensitive)
         {
             Name = name ?? throw new ArgumentNullException(nameof(name));
             Type = type;
             DefaultValue = defaultValue;
+            IsSensitive = isSensitive;
         }
+
+        /// <summary>This parameter marked sensitive; itself when it already is.</summary>
+        internal ValidationParameter AsSensitive() =>
+            IsSensitive ? this : new ValidationParameter(Name, Type, DefaultValue, isSensitive: true);
 
         public bool ValidateValue(object? value = null)
         {

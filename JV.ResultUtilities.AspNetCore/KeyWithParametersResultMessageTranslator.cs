@@ -10,7 +10,10 @@ using ValidationMessage = JV.ResultUtilities.ValidationMessage.ValidationMessage
 /// are <see cref="ValidationMessage.Parameters"/>, formatted with the invariant culture. Register it with
 /// <c>AddResultProblemDetails&lt;KeyWithParametersResultMessageTranslator&gt;()</c>. Every parameter value
 /// reaches the client in <c>detail</c> and <c>errors</c>, as it already does in the <c>validation</c>
-/// extension; do not put values there that a client must not see.
+/// extension, except a parameter the key marks sensitive: it renders as <c>***</c>, the same as in the
+/// <c>validation</c> extension. This translator dumps every parameter without a key author choosing to, so it
+/// follows the redaction; a translator with real templates receives the real value and shows it where its
+/// template asks for it.
 /// </summary>
 public sealed class KeyWithParametersResultMessageTranslator : IResultMessageTranslator
 {

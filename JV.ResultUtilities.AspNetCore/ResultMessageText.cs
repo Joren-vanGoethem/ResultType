@@ -17,12 +17,16 @@ internal static class ResultMessageText
         return string.IsNullOrEmpty(text) ? message.TranslationKey : text;
     }
 
-    /// <summary><c>Key (p1, p2)</c> with the invariant-formatted parameters, or the key alone when there are none.</summary>
+    /// <summary>
+    /// <c>Key (p1, p2)</c> with the invariant-formatted parameters, or the key alone when there are none.
+    /// Sensitive values show as <see cref="JV.ResultUtilities.ValidationMessage.ValidationParameter.RedactedValue"/>
+    /// (<see cref="ValidationMessage.RedactedParameters"/>).
+    /// </summary>
     public static string KeyWithParameters(ValidationMessage message)
     {
-        if (message.Parameters.Length == 0)
+        if (message.RedactedParameters.Count == 0)
             return message.TranslationKey;
 
-        return $"{message.TranslationKey} ({string.Join(", ", message.Parameters)})";
+        return $"{message.TranslationKey} ({string.Join(", ", message.RedactedParameters)})";
     }
 }

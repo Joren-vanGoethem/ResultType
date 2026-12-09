@@ -49,6 +49,10 @@ namespace JV.ResultUtilities
                     m.KeyDefinition != null ? m.KeyDefinition.Key : m.TranslationKey.ToString()));
         }
 
+        /// <summary>
+        /// Each message's <see cref="ValidationMessage.ValidationMessage.MapToErrorMessage"/>, joined with <c>", "</c>.
+        /// Sensitive parameter values show as <see cref="ValidationMessage.ValidationParameter.RedactedValue"/>.
+        /// </summary>
         public string ToStringWithParameters()
         {
             return string.Join(", ", ValidationMessages.Select(vm => vm.MapToErrorMessage()));

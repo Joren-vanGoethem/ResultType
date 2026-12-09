@@ -154,7 +154,7 @@ public sealed class ResultProblemDetailsFactory : IResultProblemDetailsFactory
                 m.TranslationKey,
                 m.KeyDefinition?.FieldName,
                 translated[i],
-                m.NamedParameters);
+                m.RedactedNamedParameters);
         }
 
         return entries;
