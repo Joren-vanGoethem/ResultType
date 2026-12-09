@@ -259,6 +259,25 @@ var tokenRejected = ValidationKeyDefinition.Create("Auth.TokenRejected")
 (`ValidationParameter.RedactedValue`) for the value. `Parameters` and `NamedParameters` keep it for
 translation. See [Sensitive Parameters](Features-Guide.md#sensitive-parameters).
 
+### Runtime Fields
+
+`WithFieldName` fixes the field per key. When the field is known only when the message is created, mark the
+parameter that holds it, or attach the field to the message or result:
+
+```c#
+var tagInvalid = ValidationKeyDefinition.Create("Tag.Invalid")
+    .WithStringParameter("path")
+    .WithFieldParameter("path");       // throws ArgumentException for an undeclared name
+
+var fromParameter = ValidationMessage.Create(tagInvalid, "tags[2]");                  // Field: "tags[2]"
+var fromMessage = ValidationMessage.Create(EmailInvalidKey, "a@").AtField("contacts[0].email");
+var fromResult = Result.Error(EmailInvalidKey, "a@").AtField("contacts[1].email");   // every message
+```
+
+`message.Field` takes the `AtField` field first, then the field parameter's value, then `FieldName`, and is
+`null` when none is set. `FieldPath.ToJsonPointer` and `FieldPath.ToName` convert between `tags[2]` and
+`/tags/2`. See [Field Names](Features-Guide.md#field-names).
+
 ## Validation Message Types
 
 ### Error Messages

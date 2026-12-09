@@ -40,6 +40,7 @@ A practical guide to every feature in JV.ResultUtilities, with real-world exampl
   - [Ending a Method with a Failure](#ending-a-method-with-a-failure)
 - [ASP.NET Core (JV.ResultUtilities.AspNetCore)](#aspnet-core-jvresultutilitiesaspnetcore)
   - [Choosing one status for several messages](#choosing-one-status-for-several-messages)
+  - [Runtime fields in `errors` and `validation`](#runtime-fields-in-errors-and-validation)
 - [Async Pipelines](#async-pipelines)
   - [Passing a cancellation token](#passing-a-cancellation-token)
   - [Performance](#performance)
@@ -528,6 +529,49 @@ var fieldName = message.KeyDefinition.FieldName; // "email"
 ```
 
 **Use FieldName when:** your API returns validation errors that a frontend needs to map to specific form fields.
+
+`FieldName` is fixed per key. When the field is known only at runtime, such as `tags[2]` or
+`references[0].url`, attach it to the message instead. A key can name the parameter that holds the field:
+
+```c#
+private static readonly ValidationKeyDefinition TagInvalid =
+    ValidationKeyDefinition.Create("tag.invalid")
+    .WithStringParameter("path")
+    .WithStringParameter("value")
+    .WithFieldParameter("path");     // after the builder that declares "path"
+
+var message = ValidationMessage.Create(TagInvalid, "tags[2]", "x y");
+var field = message.Field;           // "tags[2]"
+```
+
+Or attach the field where you create the failure, to one message or to every message of a result:
+
+```c#
+var single = ValidationMessage.Create(EmailRequiredKey).AtField("contacts[3].email");
+var failure = Result.Error(EmailRequiredKey).AtField("contacts[3].email");
+var typed = Result<User>.Error(EmailRequiredKey).AtField("contacts[3].email");
+```
+
+`message.Field` resolves the field. The first of these that is set wins:
+
+1. the field `AtField` attached to the message;
+2. the value of the key's field parameter, unless it is empty or whitespace;
+3. the key's `FieldName`;
+4. none: `Field` is `null`.
+
+- `AtField` returns a copy. The message keeps its runtime type, key and parameters; calling `AtField`
+  again replaces the field. `Result.AtField` and `Result<T>.AtField` set the field on **every** message of
+  a failure, replacing the field each message had. On a successful result they return the result unchanged.
+- `WithFieldParameter` throws `ArgumentException` when the key declares no parameter with that name, as
+  `WithSensitiveParameter` does. It stores the name in `Metadata` under `ValidationKeyMetadata.FieldParameter`,
+  so later `With…` calls keep it; `key.FieldParameter` reads it back.
+- The field is kept as given. `FieldPath` converts between names and RFC 6901 JSON pointers:
+  `FieldPath.ToJsonPointer("references[0].url")` is `/references/0/url`, and `FieldPath.ToName` converts back.
+  A field that already starts with `/` is already a pointer, and `ToJsonPointer` returns it unchanged.
+  Inside a segment, `~` becomes `~0` and `/` becomes `~1`.
+- If the field parameter is also sensitive ([Sensitive Parameters](#sensitive-parameters)),
+  `message.RedactedField` is `***`, and the problem body shows that. `Field` keeps the real value. A field
+  from `AtField` or `FieldName` is never redacted.
 
 ### Key Metadata
 
@@ -1123,6 +1167,40 @@ The two differ only where the handler sees something the core does not:
 Earlier versions of the handler used a different rule: all equal → that status; any 5xx → the highest;
 otherwise `DefaultStatusCode`. A failure with a 404 and a 409, or with a 404 and a key without a
 status, answered 400. It now answers 409 and 404.
+
+### Runtime fields in `errors` and `validation`
+
+The body groups `errors` by each message's `Field`, and `validation[].field` carries it
+([Field Names](#field-names)). Two messages of one key with different runtime fields get two `errors`
+entries:
+
+```c#
+var failure = Result.Create([
+    ValidationMessage.Create(TagInvalid, "tags[2]", "x y"),
+    ValidationMessage.Create(TagInvalid, "tags[5]", ""),
+]);
+```
+
+```json
+"errors":     { "tags[2]": ["…"], "tags[5]": ["…"] },
+"validation": [{ "key": "tag.invalid", "field": "tags[2]", … }, { "key": "tag.invalid", "field": "tags[5]", … }]
+```
+
+A message with no field goes under `options.UnnamedFieldKey` (`""`), with `"field": null`, as before. Keys
+with only a static `FieldName` give the same body as in 11.0.0.
+
+To send JSON pointers instead of names, set `FieldFormat`:
+
+```c#
+builder.Services.AddResultProblemDetails(options => options.FieldFormat = ResultFieldFormat.JsonPointer);
+```
+
+- `ResultFieldFormat.Name`, the default, writes the field as the message carries it.
+- `ResultFieldFormat.JsonPointer` writes `FieldPath.ToJsonPointer(field)`, so `tags[2]` becomes `/tags/2`
+  and `email` becomes `/email`. A field that starts with `/` stays as it is. `UnnamedFieldKey` is never
+  converted.
+- A sensitive field parameter shows as `***` in both formats.
+- `options.RenderField(message)` returns the field the body shows for one message.
 
 ## Async Pipelines
 

@@ -426,3 +426,45 @@ template shows the URL:
   `message.NamedParameters`, so `detail`, `errors` and `validation[].message` show it where your template
   asks for it. Leave it out of the template if the client must not see it either.
 - A key that marks nothing behaves exactly as before.
+
+## Runtime fields: `WithFieldParameter` and `AtField`
+
+`errors` is grouped by each message's field, and `validation[].field` carries it. A key's `FieldName` is
+fixed. When the field is known only at runtime, the core package attaches it to the message. Either the
+key names the parameter that holds it, or the code that creates the failure attaches it:
+
+```csharp
+public static readonly ValidationKeyDefinition TagInvalid =
+    ValidationKeyDefinition.Create("Tag.Invalid").WithStringParameter("path").WithFieldParameter("path");
+
+public static readonly ValidationKeyDefinition ReferenceUnreachable =
+    ValidationKeyDefinition.Create("Reference.Unreachable").WithUriParameter("url");
+
+Result.Create([
+    ValidationMessage.Create(TagInvalid, "tags[2]"),
+    ValidationMessage.Create(TagInvalid, "tags[5]"),
+    ValidationMessage.Create(ReferenceUnreachable, new Uri("https://a.example")).AtField("references[0].url"),
+]).ThrowIfFailure();
+```
+
+```json
+{
+  "errors": { "tags[2]": ["Tag.Invalid"], "tags[5]": ["Tag.Invalid"], "references[0].url": ["Reference.Unreachable"] },
+  "validation": [
+    { "key": "Tag.Invalid", "field": "tags[2]", "message": "Tag.Invalid", "parameters": { "path": "tags[2]" } },
+    { "key": "Tag.Invalid", "field": "tags[5]", "message": "Tag.Invalid", "parameters": { "path": "tags[5]" } },
+    { "key": "Reference.Unreachable", "field": "references[0].url", "message": "Reference.Unreachable", "parameters": { "url": "https://a.example" } }
+  ]
+}
+```
+
+- The field is `message.Field`. The first of these that is set wins: the message's `AtField` field, the
+  value of the key's field parameter (unless it is blank), the key's `FieldName`. A message with none goes
+  under `options.UnnamedFieldKey` with `"field": null`, as before.
+- `result.AtField("items[4]")` sets the field on every message of a failed `Result` or `Result<T>`.
+- `options.FieldFormat = ResultFieldFormat.JsonPointer` writes RFC 6901 pointers: `tags[2]` → `/tags/2`,
+  `references[0].url` → `/references/0/url`, `email` → `/email`. A field that already starts with `/`
+  stays as it is, and `UnnamedFieldKey` is never converted. The default, `ResultFieldFormat.Name`, writes
+  the field as given. `FieldPath.ToJsonPointer` and `FieldPath.ToName` in the core package do the conversion.
+- A field parameter the key also marks sensitive shows as `***` in `errors` and `validation[].field`.
+- Keys with only a static `FieldName` give the same body as before.
