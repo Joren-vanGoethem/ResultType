@@ -15,7 +15,14 @@ using ValidationMessage = JV.ResultUtilities.ValidationMessage.ValidationMessage
 /// follows the redaction; a translator with real templates receives the real value and shows it where its
 /// template asks for it.
 /// </summary>
-public sealed class KeyWithParametersResultMessageTranslator : IResultMessageTranslator
+public sealed class KeyWithParametersResultMessageTranslator : ITryResultMessageTranslator
 {
     public string Translate(ValidationMessage message) => ResultMessageText.KeyWithParameters(message);
+
+    /// <summary>Always false: this translator has no translations. <paramref name="text"/> is the key with its parameters.</summary>
+    public bool TryTranslate(ValidationMessage message, out string text)
+    {
+        text = Translate(message);
+        return false;
+    }
 }
