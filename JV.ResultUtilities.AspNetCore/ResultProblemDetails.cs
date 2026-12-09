@@ -33,7 +33,8 @@ public sealed record ValidationProblemEntry(
 
 /// <summary>
 /// The wire shape <see cref="ResultExceptionHandler"/> writes, for documentation and OpenAPI typing:
-/// <c>[ProducesResponseType&lt;ResultProblemDetails&gt;(400)]</c>. The handler itself writes a plain
+/// <c>[ProducesResponseType&lt;ResultProblemDetails&gt;(400)]</c>, or <c>AddResultProblemDetailsOpenApi()</c> from
+/// JV.ResultUtilities.AspNetCore.OpenApi for every error response without a body type. The handler itself writes a plain
 /// <see cref="ProblemDetails"/> and fills <see cref="ProblemDetails.Extensions"/>, because the
 /// framework's ProblemDetails writer serialises the base type; the properties here mirror those
 /// extension members one-to-one.

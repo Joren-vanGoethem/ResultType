@@ -33,6 +33,7 @@
 
     <ItemGroup>
         <ProjectReference Include="..\JV.ResultUtilities.AspNetCore\JV.ResultUtilities.AspNetCore.csproj" />
+        <ProjectReference Include="..\JV.ResultUtilities.AspNetCore.OpenApi\JV.ResultUtilities.AspNetCore.OpenApi.csproj" />
     </ItemGroup>
 
 </Project>

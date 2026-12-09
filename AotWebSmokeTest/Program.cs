@@ -24,9 +24,12 @@ builder.Services.AddResultValidator<CreateOrderValidator>();
 builder.Services.AddResultProblemDetailsEnricher<TenantEnricher>();
 builder.Services.AddSingleton<FailureLog>();
 builder.Services.AddResultFailureObserver<AuditObserver>();
+builder.Services.AddOpenApi();
+builder.Services.AddResultProblemDetailsOpenApi();
 
 await using var app = builder.Build();
 app.UseExceptionHandler();
+app.MapOpenApi();
 Orders.Map(app);
 await app.StartAsync();
 
@@ -150,6 +153,7 @@ internal static class Orders
         app.MapGet("/orders/limited/returned", () => Result.Error(OrderKeys.RateLimited).ToProblemResult());
         app.MapGet("/orders/fault", IResult () => throw new InvalidOperationException("secret connection string"));
         app.MapGet("/orders/rejected", IResult () => throw new ApplicationException("secret rule"));
+        app.MapGet("/orders/{id:guid}/archived", (Guid id) => TypedResults.Ok(id)).Produces(404);
     }
 }
 
@@ -181,6 +185,7 @@ internal static class Checks
             500, b => Generic(b, "Internal Server Error"));
         failures += await ExpectProblem(client, "MapException<ApplicationException>(400): generic 400, no message", Get("/orders/rejected"),
             400, b => Generic(b, "Bad Request"));
+        failures += await ExpectOpenApi(client);
         return failures;
     }
 
@@ -199,6 +204,22 @@ internal static class Checks
         string.Join(",", body.EnumerateObject().Select(p => p.Name)) == "type,title,status,instance,traceId,requestId"
         && body.GetProperty("title").GetString() == title
         && !body.GetRawText().Contains("secret", StringComparison.Ordinal);
+
+    // AddResultProblemDetailsOpenApi under Native AOT: the schema is generated and the 404 references it.
+    private static async Task<int> ExpectOpenApi(HttpClient client)
+    {
+        var text = await client.GetStringAsync("/openapi/v1.json");
+        using var document = JsonDocument.Parse(text);
+        var root = document.RootElement;
+        var notFound = root.GetProperty("paths").GetProperty("/orders/{id}/archived").GetProperty("get")
+            .GetProperty("responses").GetProperty("404").GetProperty("content").GetProperty("application/problem+json")
+            .GetProperty("schema").GetProperty("$ref").GetString();
+        var schema = root.GetProperty("components").GetProperty("schemas").GetProperty("ResultProblemDetails").GetProperty("properties");
+        var members = string.Join(",", schema.EnumerateObject().Select(p => p.Name));
+        var passed = notFound == "#/components/schemas/ResultProblemDetails"
+                     && members == "type,title,status,detail,instance,traceId,requestId,errors,validation,code";
+        return Report("AddResultProblemDetailsOpenApi: 404 documents ResultProblemDetails", passed, $"{notFound} {{{members}}}");
+    }
 
     private static HttpRequestMessage Get(string path) => new(HttpMethod.Get, path);
 

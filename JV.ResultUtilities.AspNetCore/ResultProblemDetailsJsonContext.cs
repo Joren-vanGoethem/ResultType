@@ -8,13 +8,15 @@ namespace JV.ResultUtilities.AspNetCore;
 /// <c>ProblemDetails.Extensions</c>: the <c>errors</c> dictionary, the <c>validation</c> entries, and
 /// the raw parameter types a <c>ValidationParameter</c> accepts. The framework's ProblemDetails writer
 /// resolves each extension value by its runtime type, and under Native AOT there is no reflection
-/// fallback, so without this context every body with those extensions fails to serialize.
+/// fallback, so without this context every body with those extensions fails to serialize. It also covers
+/// <see cref="ResultProblemDetails"/>, whose metadata an OpenAPI document builds the schema from.
 /// <para>
 /// An enum, a custom type, or a lenient message's surplus value cannot be listed here. Under Native AOT
 /// the app adds those types to its own <see cref="JsonSerializerContext"/>; without one, writing the body
 /// throws <see cref="NotSupportedException"/> and the request answers 500.
 /// </para>
 /// </summary>
+[JsonSerializable(typeof(ResultProblemDetails))]
 [JsonSerializable(typeof(ValidationProblemEntry[]))]
 [JsonSerializable(typeof(Dictionary<string, string[]>))]
 [JsonSerializable(typeof(string))]
